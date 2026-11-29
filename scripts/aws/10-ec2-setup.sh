@@ -28,6 +28,7 @@
 # 다시 실행해도 된다. 이미 된 단계는 건너뛰고, 설정 파일과 서비스 파일은 이 스크립트 내용으로 다시 쓴다
 
 set -euo pipefail
+shopt -s inherit_errexit # $(...) 안의 실패에서도 멈춤(Amazon Linux 2023 bash 5.2)
 
 AIRFLOW_VERSION=2.11.2
 PYTHON=/usr/bin/python3.12
@@ -223,7 +224,10 @@ EOF
 #!/bin/bash
 # Airflow 메타데이터 DB 연결 문자열(RDS airflow 데이터베이스, TLS와 서버 인증서 확인). 비밀번호는 실행 때 SSM에서 읽는다
 set -euo pipefail
-PW=\$($BIN/ssm-get /signal/rds/airflow_password) exec $AIRFLOW_VENV/bin/python -c '
+# 대입을 명령 앞에 붙이면 SSM 읽기가 실패해도 exec가 실행되므로, 따로 읽어 실패하면 멈춘다
+PW=\$($BIN/ssm-get /signal/rds/airflow_password)
+export PW
+exec $AIRFLOW_VENV/bin/python -c '
 import os, urllib.parse
 pw = urllib.parse.quote(os.environ["PW"], safe="")
 host = os.environ["SIGNAL_RDS_HOST"]

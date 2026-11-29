@@ -10,6 +10,14 @@
 
 set -euo pipefail
 
+# bash는 기본으로 $(...) 안에서 set -e를 끈다. 그러면 함수 안 AWS CLI가 실패해도 빈 값이 다음 단계로 넘어간다.
+# inherit_errexit(bash 4.4 이상)로 실패한 자리에서 멈추게 한다. macOS 기본 bash 3.2에는 이 옵션이 없으므로 멈춘다
+if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
+  printf '중단: bash 4.4 이상이 필요하다(지금 %s). macOS는 brew install bash 뒤 Homebrew bash가 PATH 앞에 오게 한다\n' "$BASH_VERSION" >&2
+  exit 1
+fi
+shopt -s inherit_errexit
+
 export AWS_REGION="${AWS_REGION:-ap-northeast-2}"
 export AWS_DEFAULT_REGION="$AWS_REGION"
 export AWS_PAGER=""
