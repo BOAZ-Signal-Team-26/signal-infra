@@ -59,8 +59,8 @@ validate_secret() {
 }
 
 escape_psql_sq() {
-  # psql \set 단일 따옴표 리터럴 이스케이프(' -> '')
-  printf '%s' "$1" | sed "s/'/''/g"
+  # psql \set 작은따옴표 인자는 역슬래시(\n 등)와 ''를 해석하므로 역슬래시를 먼저 이중화한다
+  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e "s/'/''/g"
 }
 
 run_roles_phase() {

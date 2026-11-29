@@ -6,6 +6,8 @@
 -- SELECT 결과로 비밀번호 원문을 출력하지 않는다. 다시 실행해도 안전하다(멱등).
 
 \set ON_ERROR_STOP on
+-- 동적 CREATE/ALTER ROLE 실패 시 비밀번호 리터럴이 오류 CONTEXT로 stderr에 노출되지 않게 차단
+\set SHOW_CONTEXT never
 
 BEGIN;
 
@@ -45,6 +47,8 @@ END
 $$;
 
 COMMIT;
+
+\set SHOW_CONTEXT errors
 
 -- RDS PostgreSQL 16(rds_superuser): 마스터가 대상 역할의 멤버여야 DB 소유자 지정·생성이 가능하다
 GRANT signal_owner TO CURRENT_USER;
