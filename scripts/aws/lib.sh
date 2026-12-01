@@ -101,7 +101,7 @@ instance_id() {
 }
 
 bucket_name() {
-  printf 'signal-data-%s-%s-an' "$(account_id)" "$AWS_REGION"
+  printf 'signal-data-%s' "$(account_id)"
 }
 
 role_exists() { aws iam get-role --role-name "$1" >/dev/null 2>&1; }

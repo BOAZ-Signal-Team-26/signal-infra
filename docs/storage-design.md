@@ -138,7 +138,7 @@
 
 권고: A
 
-- 버킷 이름: `signal-data-{계정 ID}-ap-northeast-2-an`. 계정 리전 네임스페이스(account regional namespace)에 만들어 이 계정만 이 이름을 만들 수 있음(11월 8일). 저장소 코드·문서에는 계정 ID를 적지 않고, 스크립트(`scripts/aws/02-s3.sh`)가 실행 때 이름을 만듦. 아래에서는 `signal-data-{접미어}`로 줄여 씀
+- 버킷 이름: `signal-data-{계정 ID}`. 11월 11일부터 데이터가 쌓인 기존 버킷을 그대로 쓰고, 이 버킷에 버전 관리·수명 주기·버킷 정책을 적용함(12월 1일 PM 결정). 근거: 설계 이름(`-ap-northeast-2-an`)의 새 버킷으로 옮기려면 객체 3만 건 이상을 복사하고 팀원 경로를 모두 바꿔야 해 12월 16일 일정에 위험이 큼. 저장소 코드·문서에는 계정 ID를 적지 않고, 스크립트(`scripts/aws/02-s3.sh`)가 실행 때 이름을 만듦. 아래에서는 `signal-data-{접미어}`로 줄여 씀
 - `RAW_ROOT` = `s3://signal-data-{접미어}/`. DB의 `storage_path`와 각종 `*_manifest_path`는 이 루트 기준 상대경로이며 그대로 S3 객체 키가 됨. `RAW_ROOT` 값은 EC2 환경 설정(`/etc/sysconfig/airflow`)에만 둠
 - 객체 키 형식은 [원본 보관과 수집·파싱 실패 처리 규칙](https://github.com/BOAZ-Signal-Team-26/signal-pipeline/blob/dev/docs/storage-and-failure-rules.md) 「파일 경로」「파생 텍스트·실행 스냅숏 경로」「적재 순서」를 따름(10월 4일 확정 트리). 이 경로 규칙은 signal-pipeline PR #43 병합으로 그 저장소 dev 브랜치에 반영됨. 두 문서의 경로가 다르면 signal-pipeline dev 문서 기준으로 맞춤
 
@@ -768,6 +768,7 @@ flowchart LR
 
 | 질문 | 결정 필요 주체 | 필요 시점 |
 |---|---|---|
+| 기존 버킷에 버킷 정책의 나머지 2문장을 언제 적용할지(12월 1일에는 HTTPS 강제와 `raw/`·`runs/`·`assets/` 삭제 거부만 적용). `eval/` 읽기 제한은 예외 역할 `signal-eval`이 없으면 누구도 `eval/`을 못 읽으므로 역할을 먼저 만들어야 함(`02-s3.sh`가 역할이 없으면 멈춤). 같은 키가 없을 때만 쓰기 강제는 지금의 `aws s3 sync` 업로드를 막으므로 업로드를 `20-upload-raw-root.py`로 바꾼 뒤 적용 | PM(대현)·데이터 엔지니어링·인프라(주영) | 축 4 판정 합의가 끝난 뒤(`eval/` 정답 파일 업로드 전) |
 | 대시보드가 DB를 직접 읽는지, 공개 URL을 허용하는지. 권고는 S3 내보내기 파일 + Streamlit Community Cloud(3.9) | PM(대현)·데이터 사이언스(다빈) | Week 7 (10월 14일 11차 미팅에서 미룸) |
 | 금투협을 Phase 1에 포함하는지(결정 대기 D). S3 용량·비용 표가 바뀜. 10월 18일 기준 ERD v2.2(signal-pipeline dev)에서 미결 | 팀 | S3 비용 표 확정 전 |
 | 무료 요금제 인스턴스 제한(t3.small·t4g.small까지, t3.medium 불가) 공식 확인. 2차 출처 값임 | PM(대현) | AWS 계정 생성 직후 |
