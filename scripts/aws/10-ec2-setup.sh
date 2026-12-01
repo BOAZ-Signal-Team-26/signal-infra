@@ -265,6 +265,7 @@ EXTRACT_WORKERS=2
 UV_PYTHON=$PYTHON
 UV_PYTHON_DOWNLOADS=never
 UV_CACHE_DIR=$STATE/uv-cache
+UV_NO_SYNC=1
 EOF
   chown root:airflow /etc/sysconfig/airflow
   chmod 0640 /etc/sysconfig/airflow

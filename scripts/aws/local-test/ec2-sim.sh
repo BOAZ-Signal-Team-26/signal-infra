@@ -167,6 +167,13 @@ sleep 20
 docker exec "$HOST" touch /run/sample-memory.stop
 sleep 2
 
+# 이슈 #39: DAG 작업의 uv run이 가상환경을 다시 맞추며 dev 그룹(pytest 등)을 설치하지 않았는지
+if docker exec "$HOST" test -e /opt/signal/signal-pipeline/.venv/bin/pytest; then
+  log "실패: 추출 작업 뒤 파이프라인 가상환경에 pytest가 있음(UV_NO_SYNC가 작업에 전달되지 않음)"
+  exit 1
+fi
+log "확인: 추출 작업 뒤 파이프라인 가상환경에 dev 그룹 패키지 없음"
+
 log "결과 모으기"
 docker cp "$HOST:/var/lib/signal/memory.csv" "$OUT/memory.csv"
 docker cp "$HOST:/var/lib/signal/setup-report.txt" "$OUT/setup-report.txt"
