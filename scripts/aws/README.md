@@ -10,7 +10,7 @@
 
 ## 준비
 
-- 로컬: AWS CLI 2.39 이상(버킷 계정 리전 네임스페이스 `--bucket-namespace` 지원), `jq`, `openssl`. RDS 마이그레이션에 Flyway 13.13.0(`brew install flyway`)
+- 로컬: bash 4.4 이상(`lib.sh`가 `$(...)` 안의 실패에서도 멈추게 `inherit_errexit`를 씀. macOS 기본 bash 3.2로 실행하면 멈춤. `brew install bash` 뒤 Homebrew bash가 PATH 앞에 오게 함), AWS CLI 2.39 이상(버킷 계정 리전 네임스페이스 `--bucket-namespace` 지원), `jq`, `openssl`. RDS 마이그레이션에 Flyway 13.13.0(`brew install flyway`)
 - 관리자 권한 자격 증명. 리전은 기본 `ap-northeast-2`(`AWS_REGION`으로 바꿀 수 있음)
 - 6절 1(계정 준비)은 PM(대현)이 끝냄: IAM 사용자·그룹 `signal-team`, 예산 `monthly-50usd`
 - 예산 `monthly-50usd`는 크레딧 차감 전 금액으로 집계해야 한다(비용 유형의 크레딧 포함 끔, `CostTypes.IncludeCredit=false`). 크레딧을 포함하면 크레딧이 남아 있는 동안 EC2 중지가 실행되지 않으므로 5번이 멈춘다
