@@ -789,7 +789,7 @@ flowchart LR
 | Budgets 실행 역할의 관리형 정책(`AWSBudgetsActions_RolePolicyForResourceAdministrationWithSSM`) 내용 확인. 넓으면 `ec2:StopInstances`·`ssm:StartAutomationExecution`만 넣은 정책으로 바꿈 | 데이터 엔지니어링·인프라(주영) | `05-budgets.sh` 실행 전 |
 | RDS 생성 요청의 Database Insights Standard 인자(`DatabaseInsightsMode`, Performance Insights 7일)와 연장 지원 끔이 그대로 받아지는지. 로컬 모의 서버로는 확인하지 못함 | 데이터 엔지니어링·인프라(주영) | `03-rds.sh` 실행 때 |
 | Terraform 백업 코드가 계정 리전 네임스페이스 버킷을 지원하는지 | 데이터 엔지니어링·인프라(주영) | Terraform 백업 코드 작성 때 |
-| 기존 버킷에 버킷 정책의 나머지 2문장을 언제 적용할지(12월 1일에는 HTTPS 강제와 `raw/`·`runs/`·`assets/` 삭제 거부만 적용). `eval/` 읽기 제한은 예외 역할 `signal-eval`이 없으면 누구도 `eval/`을 못 읽으므로 역할을 먼저 만들어야 함(`02-s3.sh`가 역할이 없으면 멈춤). 같은 키가 없을 때만 쓰기 강제는 지금의 `aws s3 sync` 업로드를 막으므로 업로드를 `20-upload-raw-root.py`로 바꾼 뒤 적용 | PM(대현)·데이터 엔지니어링·인프라(주영) | 축 4 판정 합의가 끝난 뒤(`eval/` 정답 파일 업로드 전) |
+| 기존 버킷에 버킷 정책의 나머지 2문장을 언제 적용할지(`02-s3.sh` 기본 실행은 HTTPS 강제와 `raw/`·`runs/`·`assets/` 삭제 거부 2문장만 적용). `eval/` 읽기 제한(`ENFORCE_EVAL_READ_DENY=1`)은 예외 역할 `signal-eval`이 없으면 중단하고, 같은 키가 없을 때만 쓰기 강제(`ENFORCE_CONDITIONAL_WRITE=1`)는 `20-upload-raw-root.py` 전환 뒤 적용 | PM(대현)·데이터 엔지니어링·인프라(주영) | 축 4 판정 합의가 끝난 뒤(`eval/` 정답 파일 업로드 전) |
 
 ## 참고
 

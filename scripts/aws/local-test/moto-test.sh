@@ -56,7 +56,15 @@ make_budget true
 
 run_all() {
   "$AWS_DIR/01-network.sh"
+  # 기본 실행은 HTTPS 강제·삭제 거부 2문장만 적용하고, 두 보류 플래그를 켜면 4문장을 모두 적용한다
   "$AWS_DIR/02-s3.sh"
+  local default_stmts
+  default_stmts=$(aws s3api get-bucket-policy --bucket "signal-data-$account" --query Policy --output text | jq '.Statement | length')
+  [[ "$default_stmts" == "2" ]] || {
+    echo "02 기본 실행 버킷 정책 문장 수가 2가 아니다: $default_stmts" >&2
+    exit 1
+  }
+  ENFORCE_CONDITIONAL_WRITE=1 ENFORCE_EVAL_READ_DENY=1 "$AWS_DIR/02-s3.sh"
   "$AWS_DIR/03-rds.sh"
   PROTECT_EIP_USERS=test-admin "$AWS_DIR/04-ec2.sh"
   if BUDGET_EMAILS="a@example.com b@example.com" "$AWS_DIR/05-budgets.sh"; then
