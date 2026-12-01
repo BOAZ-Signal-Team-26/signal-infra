@@ -138,7 +138,7 @@
 
 권고: A
 
-- 버킷 이름: `signal-data-{계정 ID}-ap-northeast-2-an`. 계정 리전 네임스페이스(account regional namespace)에 만들어 이 계정만 이 이름을 만들 수 있음(11월 8일). 저장소 코드·문서에는 계정 ID를 적지 않고, 스크립트(`scripts/aws/02-s3.sh`)가 실행 때 이름을 만듦. 아래에서는 `signal-data-{접미어}`로 줄여 씀
+- 버킷 이름: `signal-data-{계정 ID}`. 11월 11일부터 데이터가 쌓인 기존 버킷을 그대로 쓰고, 이 버킷에 버전 관리·수명 주기·버킷 정책을 적용함(12월 1일 PM 결정). 근거: 설계 이름(`-ap-northeast-2-an`)의 새 버킷으로 옮기려면 객체 3만 건 이상을 복사하고 팀원 경로를 모두 바꿔야 해 12월 16일 일정에 위험이 큼. 저장소 코드·문서에는 계정 ID를 적지 않고, 스크립트(`scripts/aws/02-s3.sh`)가 실행 때 이름을 만듦. 아래에서는 `signal-data-{접미어}`로 줄여 씀
 - `RAW_ROOT` = `s3://signal-data-{접미어}/`. DB의 `storage_path`와 각종 `*_manifest_path`는 이 루트 기준 상대경로이며 그대로 S3 객체 키가 됨. `RAW_ROOT` 값은 EC2 환경 설정(`/etc/sysconfig/airflow`)에만 둠
 - 객체 키 형식은 [원본 보관과 수집·파싱 실패 처리 규칙](https://github.com/BOAZ-Signal-Team-26/signal-pipeline/blob/dev/docs/storage-and-failure-rules.md) 「파일 경로」「파생 텍스트·실행 스냅숏 경로」「적재 순서」를 따름(10월 4일 확정 트리). 이 경로 규칙은 signal-pipeline PR #43 병합으로 그 저장소 dev 브랜치에 반영됨. 두 문서의 경로가 다르면 signal-pipeline dev 문서 기준으로 맞춤
 
@@ -789,6 +789,7 @@ flowchart LR
 | Budgets 실행 역할의 관리형 정책(`AWSBudgetsActions_RolePolicyForResourceAdministrationWithSSM`) 내용 확인. 넓으면 `ec2:StopInstances`·`ssm:StartAutomationExecution`만 넣은 정책으로 바꿈 | 데이터 엔지니어링·인프라(주영) | `05-budgets.sh` 실행 전 |
 | RDS 생성 요청의 Database Insights Standard 인자(`DatabaseInsightsMode`, Performance Insights 7일)와 연장 지원 끔이 그대로 받아지는지. 로컬 모의 서버로는 확인하지 못함 | 데이터 엔지니어링·인프라(주영) | `03-rds.sh` 실행 때 |
 | Terraform 백업 코드가 계정 리전 네임스페이스 버킷을 지원하는지 | 데이터 엔지니어링·인프라(주영) | Terraform 백업 코드 작성 때 |
+| 기존 버킷에 버킷 정책의 나머지 2문장을 언제 적용할지(`02-s3.sh` 기본 실행은 HTTPS 강제와 `raw/`·`runs/`·`assets/` 삭제 거부 2문장만 적용). `eval/` 읽기 제한(`ENFORCE_EVAL_READ_DENY=1`)은 예외 역할 `signal-eval`이 없으면 중단하고, 같은 키가 없을 때만 쓰기 강제(`ENFORCE_CONDITIONAL_WRITE=1`)는 `20-upload-raw-root.py` 전환 뒤 적용 | PM(대현)·데이터 엔지니어링·인프라(주영) | 축 4 판정 합의가 끝난 뒤(`eval/` 정답 파일 업로드 전) |
 
 ## 참고
 
