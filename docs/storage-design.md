@@ -768,7 +768,6 @@ flowchart LR
 
 | 질문 | 결정 필요 주체 | 필요 시점 |
 |---|---|---|
-| 기존 버킷에 버킷 정책의 나머지 2문장을 언제 적용할지(12월 1일에는 HTTPS 강제와 `raw/`·`runs/`·`assets/` 삭제 거부만 적용). `eval/` 읽기 제한은 예외 역할 `signal-eval`이 없으면 누구도 `eval/`을 못 읽으므로 역할을 먼저 만들어야 함(`02-s3.sh`가 역할이 없으면 멈춤). 같은 키가 없을 때만 쓰기 강제는 지금의 `aws s3 sync` 업로드를 막으므로 업로드를 `20-upload-raw-root.py`로 바꾼 뒤 적용 | PM(대현)·데이터 엔지니어링·인프라(주영) | 축 4 판정 합의가 끝난 뒤(`eval/` 정답 파일 업로드 전) |
 | 대시보드가 DB를 직접 읽는지, 공개 URL을 허용하는지. 권고는 S3 내보내기 파일 + Streamlit Community Cloud(3.9) | PM(대현)·데이터 사이언스(다빈) | Week 7 (10월 14일 11차 미팅에서 미룸) |
 | 금투협을 Phase 1에 포함하는지(결정 대기 D). S3 용량·비용 표가 바뀜. 10월 18일 기준 ERD v2.2(signal-pipeline dev)에서 미결 | 팀 | S3 비용 표 확정 전 |
 | 무료 요금제 인스턴스 제한(t3.small·t4g.small까지, t3.medium 불가) 공식 확인. 2차 출처 값임 | PM(대현) | AWS 계정 생성 직후 |
@@ -790,6 +789,7 @@ flowchart LR
 | Budgets 실행 역할의 관리형 정책(`AWSBudgetsActions_RolePolicyForResourceAdministrationWithSSM`) 내용 확인. 넓으면 `ec2:StopInstances`·`ssm:StartAutomationExecution`만 넣은 정책으로 바꿈 | 데이터 엔지니어링·인프라(주영) | `05-budgets.sh` 실행 전 |
 | RDS 생성 요청의 Database Insights Standard 인자(`DatabaseInsightsMode`, Performance Insights 7일)와 연장 지원 끔이 그대로 받아지는지. 로컬 모의 서버로는 확인하지 못함 | 데이터 엔지니어링·인프라(주영) | `03-rds.sh` 실행 때 |
 | Terraform 백업 코드가 계정 리전 네임스페이스 버킷을 지원하는지 | 데이터 엔지니어링·인프라(주영) | Terraform 백업 코드 작성 때 |
+| 기존 버킷에 버킷 정책의 나머지 2문장을 언제 적용할지(12월 1일에는 HTTPS 강제와 `raw/`·`runs/`·`assets/` 삭제 거부만 적용). `eval/` 읽기 제한은 예외 역할 `signal-eval`이 없으면 누구도 `eval/`을 못 읽으므로 역할을 먼저 만들어야 함(`02-s3.sh`가 역할이 없으면 멈춤). 같은 키가 없을 때만 쓰기 강제는 지금의 `aws s3 sync` 업로드를 막으므로 업로드를 `20-upload-raw-root.py`로 바꾼 뒤 적용 | PM(대현)·데이터 엔지니어링·인프라(주영) | 축 4 판정 합의가 끝난 뒤(`eval/` 정답 파일 업로드 전) |
 
 ## 참고
 
