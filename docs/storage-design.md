@@ -164,9 +164,10 @@ s3://signal-data-{접미어}/
   eval/human-eval/{id}/
   eval/sanction-validation/{버전}/
   exports/official.json
-  exports/runs/{score_run_id}/scores.parquet
-  exports/runs/{score_run_id}/sensitivity/
-  exports/runs/{score_run_id}/dashboard_documents.parquet  # 대시보드 전용 내보내기(칼럼 미결)
+  exports/runs/{score_run_id}/dashboard_documents.parquet  # 대시보드 전용 내보내기(문서 전문 제외, 3.9)
+  exports/runs/{score_run_id}/axis4_judgments.parquet
+  exports/runs/{score_run_id}/residual_summary.json
+  exports/runs/{score_run_id}/{선택 파일}               # sanction_validation.parquet 등(3.9)
   backups/postgres/{YYYY-MM-DD}/signal.dump          # + signal.dump.sha256 (3.7)
   deploy/{커밋}.zip                                   # CodeDeploy 배포 묶음(Week 8, 아키텍처 v2 그림 반영 목록 8)
 ```
@@ -182,7 +183,7 @@ s3://signal-data-{접미어}/
 | `runs/` | 실행 입력·선택·모집단 manifest, 추출 시도 기록(`extraction_attempts.jsonl`), 채점 입력(`documents.parquet`·`excluded.parquet`), LLM 호출 요청·응답. 완료 후 불변. 채점 입력 파일(inputs.json, selection.json, 두 parquet)은 실행 시작 때 한 번 쓰고 바꾸지 않음. 두 parquet의 sha256은 inputs.json에 기록. 실패한 채점 실행을 다시 돌릴 때는 새 score_run_id 발급 |
 | `assets/` | 사전·작성기준 판·지표·프롬프트·형태소 분석기·규칙 파일. 종류는 `dictionaries`, `standards`(작성기준 시행일별 판), `metrics`(지표 정의·가중치·기준집단), `prompts`, `morph`(형태소 분석기 버전·옵션), `rules`(KRX ETF 이름 대응표(10월 4일 추가, 수집 코드가 읽음), 표준문안·표 판정). `config_manifest`가 경로와 sha256을 가리킴 |
 | `eval/` | 접근 제한. 파일럿(`pilot/`), 사람 평가(`human-eval/`), 제재 사례 검증(`sanction-validation/`: 매핑표·대조군). 평가용 사례는 규칙을 만들 때 보지 않도록 하위 폴더를 분리하고, 전용 IAM 역할만 읽을 수 있음 |
-| `exports/` | `official.json`은 현재 공식 채점 실행을 가리키는 포인터로 `is_official` 전환 때만 갱신. `runs/{score_run_id}/`에는 채점 결과(`scores.parquet`, `sensitivity/`)와 대시보드 전용 내보내기(`dashboard_documents.parquet`, 3.9)만 둠 |
+| `exports/` | `official.json`은 현재 공식 채점 실행을 가리키는 포인터로 `is_official` 전환 때만 갱신. `runs/{score_run_id}/`에는 대시보드가 읽는 내보내기 파일(`dashboard_documents.parquet`, `axis4_judgments.parquet`, `residual_summary.json`과 선택 파일, 3.9)만 둠 |
 | `backups/` | PostgreSQL 덤프와 해시 파일 |
 | `deploy/` | CodeDeploy 배포 묶음. GitHub Actions(OIDC 역할)가 쓰고 EC2의 CodeDeploy 에이전트가 읽음. 쓰기 규칙·보관 기간은 「미결」(아래 표의 값은 가정) |
 
@@ -512,7 +513,7 @@ s3://signal-data-{접미어}/
 
 ### 3.9 대시보드 연결
 
-- **확정(11월 28일 PM(대현) 결정)**: **A'안(Streamlit Community Cloud + S3 내보내기 파일 `exports/`)**, 외부 공개(읽기 전용, 11월 25일 PM 결정). 앱 코드는 `signal-pipeline` 저장소 안 `dashboard/` 폴더(`dashboard/app.py`, 의존성은 `dashboard/requirements.txt`로 EC2 `uv.lock`과 분리). AWS RDS·S3 생성 전에는 로컬 내보내기 파일로 화면 작업을 선착수하고 구축 후 `DASHBOARD_DATA_ROOT`만 `s3://<버킷>/exports`로 전환한다. 연결 담당은 데이터 엔지니어링·인프라(주영)로 재배정(11월 28일). 상세 파일 계약과 3화면 와이어프레임은 signal-pipeline `docs/dashboard-design.md`
+- **확정(11월 28일 PM(대현) 결정)**: **A'안(Streamlit Community Cloud + S3 내보내기 파일 `exports/`)**, 외부 공개(읽기 전용, 11월 25일 PM 결정). 앱 코드는 `signal-pipeline` 저장소 안 `dashboard/` 폴더(`dashboard/app.py`, 의존성은 `dashboard/requirements.txt`로 EC2 `uv.lock`과 분리). S3 데이터 버킷(`signal-data-{계정 ID}`, 3.2)은 이미 있으나 대시보드 계약 형식의 파일은 아직 없으므로, 로컬 내보내기 파일(signal-data `exports/dashboard/`)로 화면 작업을 선착수한다. 공식 채점 실행을 이 형식으로 내보낸 뒤 `DASHBOARD_DATA_ROOT`만 `s3://signal-data-{계정 ID}/exports`로 전환한다. 로컬 `exports/dashboard/` 아래 내용은 S3 `exports/` 바로 아래로 올린다(`exports/dashboard/`로 올리지 않음). 연결 담당은 데이터 엔지니어링·인프라(주영)로 재배정(11월 28일). 상세 파일 계약과 3화면 와이어프레임은 signal-pipeline `docs/dashboard-design.md`
 
 | 선택지 | 비용 | DB 연결 | 위험 |
 |---|---|---|---|
@@ -529,7 +530,7 @@ s3://signal-data-{접미어}/
   - 대시보드가 보여줄 점수는 `is_official=true`인 채점 실행 하나의 것이므로([데이터 테이블·ERD 설계](https://github.com/BOAZ-Signal-Team-26/signal-pipeline/blob/dev/docs/data-model.md) 「실행과 비교 모집단」) 실행 단위 파일 내보내기와 맞음
 - 연결
   - 채점 DAG 마지막 작업이 `exports/runs/{score_run_id}/`에 `dashboard_documents.parquet`, `axis4_judgments.parquet`, `residual_summary.json`, 선택 파일(`sanction_validation.parquet`, `sanction_summary.json`, `section_scores.parquet`, `sensitivity_summary.json`)을 씀. 채점 입력 `documents.parquet`는 `runs/{score_run_id}/`에 있고 대시보드는 읽지 않음(PR #43)
-  - `dashboard_documents.parquet` 칼럼 확정(11월 28일 PM(대현) 결정): **문서 전문을 제외하고 드릴다운에 필요한 요약·잔차·집계 칼럼만 담음.** 근거 인용 문장은 `axis4_judgments.parquet`에 별도 보관(로컬 489건 실측 합계 약 685KB로 Streamlit 메모리 한도 1GB 안)
+  - `dashboard_documents.parquet` 칼럼 확정(11월 28일 PM(대현) 결정): **문서 전문을 제외하고 드릴다운에 필요한 요약·잔차·집계 칼럼만 담음.** 근거 인용 문장은 `axis4_judgments.parquet`에 별도 보관(로컬 489건 실측 합계 약 685KB로 Streamlit Community Cloud 메모리 한도보다 훨씬 작음)
   - 서버 측 복사(CopyObject)로 이 파일을 만들면 태그가 원본에서 복사되므로 `--tagging-directive REPLACE`와 태그 `official=no`를 줘야 90일 만료 규칙이 적용됨
   - 대시보드 IAM 사용자에게 `runs/` 읽기를 주지 않는 이유: 최소 권한. `runs/`는 영구 보관이라 키가 유출되면 모든 과거 실행이 노출됨
   - 같은 작업이 `is_official`이 바뀔 때만 `exports/official.json`(현재 공식 채점 실행 포인터)을 갱신. 대시보드는 이 포인터를 먼저 읽고 가리키는 실행 폴더를 읽음
