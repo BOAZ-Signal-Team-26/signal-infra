@@ -6,7 +6,7 @@
 # - 두 번째 실행에서 자원이 늘지 않는지(다시 실행해도 됨)
 # - 이름·태그·주요 설정이 결정값과 같은지
 # 확인하지 못하는 것(moto가 흉내 내지 않음): 버킷 정책의 실제 거부 동작, 계정 리전 네임스페이스 이름 규칙,
-#   RDS 엔진 버전·Database Insights 값 검증, Budgets 동작 실행. 이것은 구축 뒤 6절 12 확인 항목으로 본다
+#   RDS 엔진 버전·Database Insights 값 검증, Budgets 동작 생성·실행(EC2·RDS 중지). 이것은 구축 뒤 6절 12 확인 항목으로 본다
 #
 # 사용: scripts/aws/local-test/moto-test.sh   (Docker 필요. 끝나면 컨테이너를 지움)
 
@@ -146,7 +146,8 @@ check 팀보호정책_경로조회 "$(guard_stmt DenyParametersByPath)" "Deny ss
 check 팀보호정책_deploy쓰기 "$(guard_stmt DenyDeployBundleWrites)" "Deny s3:PutObject,s3:DeleteObject,s3:DeleteObjectVersion arn:aws:s3:::$bucket/deploy/*"
 check 팀보호정책_CodeDeploy "$(guard_stmt DenyCodeDeployChanges)" "Deny codedeploy:Create*,codedeploy:Update*,codedeploy:Delete*,codedeploy:Put*,codedeploy:Register*,codedeploy:Deregister*,codedeploy:Add*,codedeploy:Remove*,codedeploy:TagResource,codedeploy:UntagResource,codedeploy:Stop*,codedeploy:Continue*,codedeploy:Skip* *"
 check 팀보호정책_버전수 "$(aws iam list-policy-versions --policy-arn "$guard_arn" --query 'length(Versions)')" 1
-check 역할 "$(aws iam list-roles --query "length(Roles[?starts_with(RoleName, 'signal-')])")" 2
+# signal-eval(시험 준비에서 만듦), signal-pipeline-ec2, signal-budgets-stop-ec2
+check 역할 "$(aws iam list-roles --query "length(Roles[?starts_with(RoleName, 'signal-')])")" 3
 check EIP보호정책_연결 "$(aws iam list-entities-for-policy --policy-arn "arn:aws:iam::$account:policy/signal-protect-eip" --query '[length(PolicyGroups),length(PolicyUsers)]' --output text | tr '\t' ' ')" "1 1"
 # shellcheck disable=SC2016 # 백틱은 JMESPath 숫자 표기
 check SSM_RDS엔드포인트 "$(aws ssm get-parameter --name /signal/infra/rds_endpoint --query 'length(Parameter.Value) > `0`')" true
@@ -155,4 +156,22 @@ check SSM_공인IP "$(aws ssm get-parameter --name /signal/infra/eip_public_ip -
 # moto는 Budgets 동작 API(DescribeBudgetActionsForBudget·CreateBudgetAction)를 구현하지 않아 500을 낸다.
 # 05는 요청 형식(필수 인자·자료형, AWS CLI가 보내기 전에 검사)까지만 확인되고, 실제 동작은 구축 뒤 BUDGET_THRESHOLD를 낮춰 시험한다
 printf '  skip %-28s %s\n' 예산동작 "모의 서버 미지원(구축 뒤 6절 12에서 시험)"
+
+echo "===== EC2 교체(storage-design.md 3.4): 옛 인스턴스 중지·이름 변경 → t3.small(x86_64)로 04"
+old=$(aws ec2 describe-instances --filters "$f" Name=tag:Name,Values=signal-airflow --query 'Reservations[0].Instances[0].InstanceId' --output text)
+aws ec2 stop-instances --instance-ids "$old" >/dev/null
+aws ec2 create-tags --resources "$old" --tags Key=Name,Value=signal-airflow-old
+x86=/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+move_guard=fail
+if INSTANCE_TYPE=t3.small AMI_PARAM=$x86 PROTECT_EIP_USERS=test-admin "$AWS_DIR/04-ec2.sh" 2>/dev/null; then
+  echo "MOVE_EIP 없이 탄력적 IP를 옮겼다"
+else
+  move_guard=ok
+fi
+INSTANCE_TYPE=t3.small AMI_PARAM=$x86 MOVE_EIP=1 PROTECT_EIP_USERS=test-admin "$AWS_DIR/04-ec2.sh"
+new=$(aws ec2 describe-instances --filters "$f" Name=tag:Name,Values=signal-airflow --query 'Reservations[].Instances[].InstanceId' --output text)
+check 교체_MOVE_EIP없으면멈춤 "$move_guard" ok
+check 교체_새인스턴스종류 "$(aws ec2 describe-instances --instance-ids "$new" --query 'Reservations[0].Instances[0].InstanceType' --output text)" t3.small
+check 교체_탄력적IP이동 "$(aws ec2 describe-addresses --filters "$f" --query 'Addresses[0].InstanceId' --output text)" "$new"
+check 교체_옛인스턴스와다름 "$([[ -n "$new" && "$new" != "$old" ]] && echo yes)" yes
 exit "$failed"
