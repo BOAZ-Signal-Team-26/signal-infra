@@ -18,7 +18,7 @@
 사용(원본 파일이 있는 장비에서, AWS 자격 증명 필요)
   uv run --with 'boto3>=1.36.0' python scripts/aws/20-upload-raw-root.py --raw-root <로컬 경로> --bucket <버킷 이름> --dry-run
   uv run --with 'boto3>=1.36.0' python scripts/aws/20-upload-raw-root.py --raw-root <로컬 경로> --bucket <버킷 이름>
-  버킷 이름은 02-s3.sh가 출력한 RAW_ROOT의 이름(signal-data-{계정 ID}-{리전}-an)
+  버킷 이름은 02-s3.sh가 출력한 RAW_ROOT의 이름(signal-data-{계정 ID})
 """
 
 import argparse

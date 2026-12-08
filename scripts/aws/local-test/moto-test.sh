@@ -41,6 +41,9 @@ account=$(aws sts get-caller-identity --query Account --output text)
 # 계정 준비(6절 1, PM 몫)를 흉내 낸다: 그룹 signal-team, 예산 monthly-50usd
 aws iam create-group --group-name signal-team >/dev/null
 aws iam create-user --user-name test-admin >/dev/null
+# 02는 eval/ 예외 역할이 있어야 버킷 정책을 건다
+aws iam create-role --role-name signal-eval --assume-role-policy-document \
+  '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::'"$account"':root"},"Action":"sts:AssumeRole"}]}' >/dev/null
 make_budget() {
   aws budgets create-budget --account-id "$account" --budget \
     "BudgetName=monthly-50usd,BudgetLimit={Amount=50,Unit=USD},TimeUnit=MONTHLY,BudgetType=COST,CostTypes={IncludeCredit=$1}" >/dev/null
@@ -53,7 +56,15 @@ make_budget true
 
 run_all() {
   "$AWS_DIR/01-network.sh"
+  # 기본 실행은 HTTPS 강제·삭제 거부 2문장만 적용하고, 두 보류 플래그를 켜면 4문장을 모두 적용한다
   "$AWS_DIR/02-s3.sh"
+  local default_stmts
+  default_stmts=$(aws s3api get-bucket-policy --bucket "signal-data-$account" --query Policy --output text | jq '.Statement | length')
+  [[ "$default_stmts" == "2" ]] || {
+    echo "02 기본 실행 버킷 정책 문장 수가 2가 아니다: $default_stmts" >&2
+    exit 1
+  }
+  ENFORCE_CONDITIONAL_WRITE=1 ENFORCE_EVAL_READ_DENY=1 "$AWS_DIR/02-s3.sh"
   "$AWS_DIR/03-rds.sh"
   PROTECT_EIP_USERS=test-admin "$AWS_DIR/04-ec2.sh"
   if BUDGET_EMAILS="a@example.com b@example.com" "$AWS_DIR/05-budgets.sh"; then
@@ -113,7 +124,7 @@ check EC2_IMDSv2 "$(aws ec2 describe-instances --filters "$f" --query 'Reservati
 check 탄력적IP_연결 "$(aws ec2 describe-addresses --filters "$f" --query 'Addresses[0].InstanceId!=null')" true
 check RDS "$(aws rds describe-db-instances --query 'length(DBInstances)')" 1
 check RDS_설정 "$(aws rds describe-db-instances --query 'DBInstances[0].[EngineVersion,DBInstanceClass,MultiAZ,PubliclyAccessible,StorageEncrypted,DeletionProtection,BackupRetentionPeriod]' --output text | tr '\t' ' ')" "16.15 db.t4g.micro False False True True 7"
-bucket="signal-data-$account-ap-northeast-2-an"
+bucket="signal-data-$account"
 check 버킷 "$(aws s3api list-buckets --query "length(Buckets[?Name=='$bucket'])")" 1
 check 버전관리 "$(aws s3api get-bucket-versioning --bucket "$bucket" --query Status --output text)" Enabled
 check 공개차단 "$(aws s3api get-public-access-block --bucket "$bucket" --query 'PublicAccessBlockConfiguration.[BlockPublicAcls,IgnorePublicAcls,BlockPublicPolicy,RestrictPublicBuckets]' --output text | tr '\t' ' ')" "True True True True"
