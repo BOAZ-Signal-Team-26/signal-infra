@@ -31,6 +31,7 @@
 | 9 | EC2 Session Manager 셸에서 `sudo bash 10-ec2-setup.sh --pipeline-ref <signal-pipeline 태그> --raw-root s3://<버킷>/` | 스왑, 패키지, Airflow 2.11.2, uv, signal-pipeline, systemd 서비스, CodeDeploy 에이전트 | 5~10분 |
 | 10 | signal-pipeline Flyway `migrate`(로컬에서 RDS 포트 전달로, `signal_owner` 계정. [signal-pipeline PR #89](https://github.com/BOAZ-Signal-Team-26/signal-pipeline/pull/89) 병합 뒤. 아래 「로컬 결과를 옮기는 순서」 3번) | ERD 표 만들기(이력 표 `flyway_schema_history`) | 1분 |
 | 11 | 로컬 결과 옮기기(아래) | DB 행과 원본 파일 | |
+| 12 | `08-dashboard-reader.sh` 뒤 접근 키 만들기(아래 「대시보드 접근 키」) | 대시보드 전용 IAM 사용자 `signal-dashboard-reader`. 인라인 정책으로 `exports/*` 읽기(`s3:GetObject`)만 허용. 접근 키는 스크립트가 만들지 않음 | 즉시 |
 
 - 3번 RDS 생성 요청에는 Database Insights Standard(`DatabaseInsightsMode=standard`, Performance Insights 7일)를 함께 넣는다. 오류가 나면 그 두 값을 빼고 다시 실행한 뒤 콘솔에서 켠다(로컬 모의 서버로는 확인하지 못함)
 - 5번 시험(설계 문서 6절 12): `BUDGET_THRESHOLD=1`로 5번을 실행해 EC2와 RDS가 모두 멈추는지 본다. 그 뒤 순서대로 실행한다
@@ -47,6 +48,19 @@
 - Airflow 화면: `aws ssm start-session --target <인스턴스 ID> --document-name AWS-StartPortForwardingSession --parameters portNumber=8080,localPortNumber=8080` 뒤 `http://localhost:8080`
 - RDS 접속: RDS는 EC2 보안 그룹에서만 5432번을 받는다. 로컬에서 `aws ssm start-session --target <인스턴스 ID> --document-name AWS-StartPortForwardingSessionToRemoteHost --parameters host=<RDS 엔드포인트>,portNumber=5432,localPortNumber=15432`로 EC2를 거쳐 붙는다. 엔드포인트는 SSM `/signal/infra/rds_endpoint`. 접속 문자열은 `postgresql://<계정>@localhost:15432/signal?sslmode=require`이고 비밀번호는 넣지 않는다(`PGPASSWORD`나 `~/.pgpass`)
 
+## 대시보드 접근 키
+
+Streamlit Community Cloud는 AWS 역할을 맡을 수 없어 `signal-dashboard-reader`의 접근 키를 앱 비밀값에 넣는다(설계 문서 3.8·3.9). 키 값은 Streamlit 비밀값에만 두고 SSM·저장소·채팅·메모에 남기지 않는다.
+
+- 처음 만들기: `aws iam create-access-key --user-name signal-dashboard-reader`의 출력을 화면에서 바로 Streamlit 앱 설정의 비밀값(Secrets)에 옮긴다. 비밀값에는 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION = "ap-northeast-2"`, `DASHBOARD_DATA_ROOT = "s3://<버킷>/exports"`를 둔다
+- 확인: 이 키로 `aws s3api get-object --bucket <버킷> --key exports/official.json /dev/stdout`이 성공하고, `raw/`·`runs/`의 객체 읽기와 `exports/` 쓰기는 AccessDenied여야 한다
+- 90일 교체(사용자당 키는 2개까지라 교체 중에만 2개가 된다)
+  1. 새 키 생성: `aws iam create-access-key --user-name signal-dashboard-reader`
+  2. Streamlit 비밀값의 두 키 값을 새 키로 바꾸고 앱을 다시 시작한다
+  3. 대시보드 3화면이 열리는지 본다
+  4. 이전 키 비활성화: `aws iam update-access-key --user-name signal-dashboard-reader --access-key-id <이전 키 ID> --status Inactive`. 하루 동안 대시보드 오류가 없는지 본다
+  5. 이전 키 삭제: `aws iam delete-access-key --user-name signal-dashboard-reader --access-key-id <이전 키 ID>`
+- 키 생성일 확인: `aws iam list-access-keys --user-name signal-dashboard-reader --query 'AccessKeyMetadata[].[AccessKeyId,Status,CreateDate]'`
 ## EC2 교체
 
 메모리 합격 기준을 넘어 t3.small로 바꾸는 경우 등. 탄력적 IP는 그대로 두고 연결만 옮긴다(설계 문서 3.4).
@@ -73,6 +87,7 @@
 
 | 스크립트 | 확인하는 것 | 확인하지 못하는 것 |
 |---|---|---|
+| `local-test/moto-test.sh` | 00~06·08이 모의 AWS(moto)에서 끝까지 돌고, 두 번 실행해도 자원이 늘지 않고, 이름·태그·주요 설정이 결정값과 같은지. EC2 역할의 DB 비밀번호 거부 문, 버킷 정책의 TLS 거부 문, 할당 ID가 바뀐 `signal-protect-eip` 정책을 다시 실행할 때 고치는지, 크레딧을 포함하는 예산이면 5번이 멈추는지 | 버킷 정책·IAM 거부의 실제 평가, 계정 리전 네임스페이스 이름 규칙, RDS 엔진 버전 검증, Budgets 동작(모의 서버 미지원) |
 | `local-test/moto-test.sh` | 00~06이 모의 AWS(moto)에서 끝까지 돌고, 두 번 실행해도 자원이 늘지 않고, 이름·태그·주요 설정이 결정값과 같은지. EC2 역할의 DB 비밀번호 거부 문, 버킷 정책의 TLS 거부 문, 할당 ID가 바뀐 `signal-protect-eip` 정책을 다시 실행할 때 고치는지, 크레딧을 포함하는 예산이면 5번이 멈추는지, EC2 교체(이전 인스턴스 이름 변경 → t3.small x86_64로 4번, `MOVE_EIP=1` 없으면 멈춤, 탄력적 IP가 새 인스턴스로 옮겨짐) | 버킷 정책·IAM 거부의 실제 평가, 계정 리전 네임스페이스 이름 규칙, RDS 엔진 버전 검증, Budgets 동작(모의 서버 미지원) |
 | `local-test/ec2-sim.sh --raw-dir <RAW_ROOT> [--rerun]` | 10번을 Amazon Linux 2023 arm64 컨테이너(systemd, 메모리 2GB·CPU 2개)에서 그대로 실행하고, 유휴·추출 병렬 2 처리 중 메모리를 1초 간격으로 기록. 메타데이터 DB 연결은 모의 RDS의 자체 서명 인증서로 `verify-full`. `--rerun`이면 10번을 한 번 더 실행 | cgroup에 잡히지 않는 커널 공용 메모리와 OS 기본 프로세스 일부, 스왑 2GB(Docker VM 스왑 1GB를 씀)와 스왑 단계의 다시 실행, 중간에 끊긴 뒤 다시 실행, RDS 공식 CA 묶음 내려받기, CPU 크레딧 |
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 00~05 스크립트를 모의 AWS(moto 서버, Docker 컨테이너)에 두 번 실행한다. 실제 AWS에는 접속하지 않는다.
+# 00~06·08 스크립트를 모의 AWS(moto 서버, Docker 컨테이너)에 두 번 실행한다. 실제 AWS에는 접속하지 않는다.
 #
 # 확인하는 것
 # - 스크립트가 끝까지 도는지(명령·인자 형식)
@@ -73,6 +73,7 @@ run_all() {
     echo "05: 실패(moto가 Budgets 동작 API를 지원하지 않으면 실패함. 아래 출력 확인)"
   fi
   "$AWS_DIR/06-team-guardrails.sh"
+  "$AWS_DIR/08-dashboard-reader.sh"
 }
 
 echo "===== 05: 크레딧 포함 예산이면 멈춤"
@@ -148,6 +149,11 @@ check 팀보호정책_CodeDeploy "$(guard_stmt DenyCodeDeployChanges)" "Deny cod
 check 팀보호정책_버전수 "$(aws iam list-policy-versions --policy-arn "$guard_arn" --query 'length(Versions)')" 1
 # signal-eval(시험 준비에서 만듦), signal-pipeline-ec2, signal-budgets-stop-ec2
 check 역할 "$(aws iam list-roles --query "length(Roles[?starts_with(RoleName, 'signal-')])")" 3
+dash=signal-dashboard-reader
+check 대시보드사용자 "$(aws iam list-users --query "length(Users[?UserName=='$dash'])")" 1
+check 대시보드_정책 "$(aws iam list-user-policies --user-name "$dash" --query PolicyNames --output text) $(aws iam list-attached-user-policies --user-name "$dash" --query 'length(AttachedPolicies)') $(aws iam list-groups-for-user --user-name "$dash" --query 'length(Groups)')" "signal-dashboard-reader-exports 0 0"
+check 대시보드_권한 "$(aws iam get-user-policy --user-name "$dash" --policy-name signal-dashboard-reader-exports --query PolicyDocument --output json | jq -r '[.Statement[] | "\(.Effect) \([.Action] | flatten | join(",")) \([.Resource] | flatten | join(","))"] | join(" | ")')" "Allow s3:GetObject arn:aws:s3:::$bucket/exports/*"
+check 대시보드_접근키없음 "$(aws iam list-access-keys --user-name "$dash" --query 'length(AccessKeyMetadata)')" 0
 check EIP보호정책_연결 "$(aws iam list-entities-for-policy --policy-arn "arn:aws:iam::$account:policy/signal-protect-eip" --query '[length(PolicyGroups),length(PolicyUsers)]' --output text | tr '\t' ' ')" "1 1"
 # shellcheck disable=SC2016 # 백틱은 JMESPath 숫자 표기
 check SSM_RDS엔드포인트 "$(aws ssm get-parameter --name /signal/infra/rds_endpoint --query 'length(Parameter.Value) > `0`')" true

@@ -500,7 +500,7 @@ s3://signal-data-{접미어}/
 - 실제 권한은 위 표와 같음(10월 31일 PM(대현)이 사용자·그룹을 만들고, 11월 8일 데이터 엔지니어링·인프라(주영)가 그대로 두기로 함). 처음 설계한 그룹 `signal-admin`·`signal-dev`(EC2·RDS 읽기, Session Manager 접속, S3 읽기, SSM 읽기 없음)는 만들지 않음. 버킷 정책의 삭제 거부·`eval/` 거부는 버킷 정책이 그대로일 때만 적용됨. `PowerUserAccess`와 `AdministratorAccess`는 버킷 정책을 바꾸거나 지울 수 있고(`s3:PutBucketPolicy`·`s3:DeleteBucketPolicy`), 수명 주기 규칙으로 객체를 만료시킬 수 있으며(수명 주기 삭제는 버킷 정책의 삭제 거부에 걸리지 않음), RDS 삭제 보호도 풀 수 있음(`rds:ModifyDBInstance`). 그래서 `signal-team`에는 `signal-team-guardrails`로 이 동작들을 거부함. 관리자 사용자 2명은 구축 스크립트를 실행해야 해서 막지 않음. 장기 액세스 키가 유출되면 관리자 키로는 보호가 풀릴 수 있어, MFA 미설정 결정은 PM(대현)이 다시 검토(11월 16일 PR #35 리뷰). `signal-team-guardrails`는 EC2에서 명령을 실행하는 길은 막지 않음. `PowerUserAccess`는 Session Manager 셸, Run Command(`ssm:SendCommand`), State Manager 연결, 인스턴스 user data 변경으로 EC2에서 root 권한으로 명령을 실행할 수 있음. 그래서 EC2 역할이 읽는 `airflow_password`·`pipeline_password`와 EC2 디스크의 내용은 `signal-team`에게도 열려 있음. 이 길을 막으려면 거부 정책을 덧붙이기보다 `PowerUserAccess`를 필요한 권한만 담은 정책으로 바꿔야 해서 「미결」로 둠(11월 22일 PR #35 리뷰)
 - `eval/` 읽기는 전용 IAM 역할만 허용. 버킷 정책이 그 역할 밖의 모든 주체를 거부함(`aws:PrincipalArn` 조건). 역할 이름 후보 `signal-eval`(PM 확인 전), 역할은 평가 자료를 올릴 때 만듦. 누가 맡는지는 「미결」
 - 사람 계정은 IAM 사용자 4명. MFA는 설정하지 않음(10월 31일 PM(대현) 결정). 액세스 키는 로컬 CLI용으로만 발급하고 90일마다 교체
-- 대시보드가 S3를 읽는 경우(3.9) 대시보드 전용 IAM 사용자를 두고 `exports/` 읽기만 허용. `s3:GetObject`는 `exports/*`에만, 목록 조회(`s3:ListBucket`)가 필요하면 `s3:prefix` 조건을 `exports/*`로 제한. 이 사용자의 키도 90일 교체 대상
+- 대시보드 전용 IAM 사용자 `signal-dashboard-reader`(3.9, `scripts/aws/08-dashboard-reader.sh`): 인라인 정책 하나로 `exports/*`의 `s3:GetObject`만 허용. 목록 조회(`s3:ListBucket`)는 주지 않음. 대시보드는 `exports/official.json`과 거기 적힌 파일만 읽기 때문(signal-pipeline PR #108 리뷰). 그룹 `signal-team`에 넣지 않고 콘솔 비밀번호도 만들지 않음. 접근 키는 스크립트가 만들지 않고 관리자가 만들어 Streamlit 앱 비밀값에만 넣음(SSM·저장소·채팅에 남기지 않음). 90일마다 교체(절차는 `scripts/aws/README.md` 「대시보드 접근 키」)
 
 #### 비밀값
 
@@ -740,6 +740,7 @@ flowchart LR
     - RDS CPU 초과 요금(3.1): 첫 전량 재실행 전후로 CloudWatch `CPUCreditBalance`·`CPUSurplusCreditsCharged`를 보고 `CPUSurplusCreditsCharged` 값을 기록
     - S3 `derived/`: 같은 키 덮어쓰기 성공, 이전 버전 남음
     - EC2 역할 권한: EC2에서 `aws ssm get-parameter --name /signal/rds/master_password --with-decryption`이 AccessDenied, `deploy/`에 쓰기가 AccessDenied
+    - 대시보드 사용자 `signal-dashboard-reader` 키로 `exports/official.json` 읽기 성공, `raw/`·`runs/` 읽기와 `exports/` 쓰기는 AccessDenied
     - `signal-team` 보호 정책: 그룹 사용자로 `aws s3api delete-bucket-policy`와 `aws rds modify-db-instance --no-deletion-protection`이 AccessDenied
     - `signal-team` 보호 정책: 그룹 사용자로 `aws ssm get-parameters-by-path --path /signal --recursive`와 `aws s3 cp`로 `deploy/`에 쓰는 것이 AccessDenied. 구축 전에는 IAM 정책 시뮬레이터(`aws iam simulate-principal-policy`)로 같은 동작을 확인
     - EC2 설정(`10-ec2-setup.sh`): Session Manager 셸에서 관리자 계정을 만들 때 비밀번호 입력을 기다리며 멈추지 않는지
