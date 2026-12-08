@@ -9,18 +9,23 @@
 #   그룹 signal-team과 관리자 사용자에 붙인다. 사용자 이름은 저장소에 적지 않고 PROTECT_EIP_USERS로 받는다.
 #   정책이 이미 있고 할당 ID가 바뀌었으면 새 정책 버전을 기본으로 만든다(버전이 5개면 가장 오래된 것을 지움)
 # - 공인 IP는 SSM /signal/infra/eip_public_ip(String)에 적는다. 저장소에는 적지 않는다
-# - EC2 signal-airflow: Amazon Linux 2023 표준 arm64(SSM 공개 파라미터로 최신 AMI), t4g.small, 공개 서브넷 2a,
+# - EC2 signal-airflow: Amazon Linux 2023 표준 arm64(SSM 공개 파라미터로 최신 AMI), t4g.small(INSTANCE_TYPE으로 바꿈), 공개 서브넷 2a,
 #   signal-ec2-sg, gp3 20GB, IMDSv2 필수·홉 제한 1, SSH 키 없음, user data 없음
 # - 11월 13일 결정: 루트 볼륨 암호화 켬(aws/ebs, 요금 없음),
 #   CPU 크레딧 standard(크레딧이 바닥나도 추가 요금 없이 기준 성능으로 느려짐. 기본값 unlimited는 초과분 요금)
 #
 # 사용: PROTECT_EIP_USERS="<관리자 IAM 사용자> <관리자 IAM 사용자>" scripts/aws/04-ec2.sh   (01·02 뒤. 다시 실행해도 됨)
+# 인스턴스 교체(storage-design.md 3.4, README 「EC2 교체」): 옛 인스턴스를 멈추고 Name 태그를 바꾼 뒤
+#   INSTANCE_TYPE=t3.small AMI_PARAM=<x86_64 AMI 파라미터> MOVE_EIP=1 로 실행하고, 이어서 05-budgets.sh를 다시 실행한다
+#   - INSTANCE_TYPE: 기본 t4g.small(arm64). t3.small 등 x86 종류면 AMI_PARAM도 x86_64 경로로 바꾼다
+#   - MOVE_EIP=1: 탄력적 IP가 다른 인스턴스에 붙어 있어도 새 인스턴스로 옮긴다(없으면 멈춤)
 
 source "$(dirname "$0")/lib.sh"
 require aws jq
 
 ROLE=signal-pipeline-ec2
 AMI_PARAM="${AMI_PARAM:-/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64}"
+INSTANCE_TYPE="${INSTANCE_TYPE:-t4g.small}"
 
 ensure_role() {
   if role_exists "$ROLE"; then
@@ -101,14 +106,14 @@ ensure_instance() {
   [[ -n "$subnet" && -n "$sg" ]] || die "공개 서브넷이나 signal-ec2-sg가 없다. 01-network.sh를 먼저 실행한다"
   ami=$(aws ssm get-parameter --name "$AMI_PARAM" --query Parameter.Value --output text)
   root=$(aws ec2 describe-images --image-ids "$ami" --query 'Images[0].RootDeviceName' --output text)
-  log "AMI: $ami ($AMI_PARAM, 루트 장치 $root)"
+  log "AMI: $ami ($AMI_PARAM, 루트 장치 $root), 종류 $INSTANCE_TYPE"
   local attempt token err
   # 같은 토큰으로 재시도하면 서버에서 이미 만든 인스턴스를 돌려주고 새로 만들지 않는다(멱등 토큰)
   token="signal-airflow-$(date -u +%Y%m%dT%H%M%SZ)-$$"
   err=$(mktemp "${TMPDIR:-/tmp}/signal-run-instances.XXXXXX")
   for attempt in 1 2 3 4 5 6; do
     # 새로 만든 인스턴스 프로필은 몇 초 뒤에야 run-instances가 찾는다
-    if id=$(aws ec2 run-instances --client-token "$token" --image-id "$ami" --instance-type t4g.small \
+    if id=$(aws ec2 run-instances --client-token "$token" --image-id "$ami" --instance-type "$INSTANCE_TYPE" \
       --subnet-id "$subnet" --security-group-ids "$sg" \
       --iam-instance-profile "Name=$ROLE" \
       --metadata-options HttpTokens=required,HttpPutResponseHopLimit=1,HttpEndpoint=enabled \
@@ -140,7 +145,13 @@ ensure_association() {
     log "탄력적 IP가 인스턴스에 붙어 있음"
     return
   fi
-  [[ -z "$current" ]] || die "탄력적 IP가 다른 인스턴스($current)에 붙어 있다. 인스턴스 교체 절차(storage-design.md 3.4)를 따른다"
+  if [[ -n "$current" ]]; then
+    [[ "${MOVE_EIP:-}" == 1 ]] ||
+      die "탄력적 IP가 다른 인스턴스($current)에 붙어 있다. 교체 중이면 MOVE_EIP=1로 다시 실행한다(storage-design.md 3.4)"
+    aws ec2 associate-address --allocation-id "$alloc" --instance-id "$instance" --allow-reassociation >/dev/null
+    log "탄력적 IP를 $current 에서 새 인스턴스로 옮김. 05-budgets.sh를 다시 실행한다"
+    return
+  fi
   aws ec2 associate-address --allocation-id "$alloc" --instance-id "$instance" >/dev/null
   log "탄력적 IP를 인스턴스에 붙임"
 }
