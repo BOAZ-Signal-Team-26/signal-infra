@@ -124,6 +124,12 @@
   - 연장 지원(Extended Support) 등록 안 함: 기본값은 등록이라 표준 지원이 끝나면 요금이 붙음. 주 버전 16은 프로젝트 기간 안에 표준 지원이 끝나지 않아 실제 차이는 없음(11월 13일 데이터 엔지니어링·인프라(주영), 「미결」에서 확인)
   - 생성 때 DB `signal`을 만들고, `airflow` DB와 DB 계정 4개(3.6)는 생성 뒤 SQL로 만듦(PM(대현))
   - 엔드포인트 주소는 SSM `/signal/infra/rds_endpoint`(String)에 적음. EC2 설정 스크립트가 읽음
+- CPU 초과 요금 위험(12월 8일 확인)
+  - RDS db.t4g는 무제한 모드(Unlimited)로만 실행된다. 24시간 이동 평균 CPU 사용률이 인스턴스 기준선을 넘으면 초과분에 요금이 붙는다(RDS for PostgreSQL 가격 페이지). EC2처럼 표준 모드(standard)로 바꾸는 설정이 RDS에는 없다
+  - 단가: 서울 리전 PostgreSQL db.t4g 0.075달러/vCPU-시간(AWS 가격 API, 12월 8일 조회)
+  - 최대치: db.t4g.micro는 vCPU 2개, 기준선 vCPU당 10%. 하루 종일 CPU 100%면 초과분 2 × 0.9 × 24 = 43.2 vCPU-시간, 하루 약 3.24달러. 전량 재실행(적재 5~10GB)이 몇 시간 안에 끝나면 24시간 평균이 기준선 근처라 초과 요금은 작다(추정)
+  - 확인: 전량 재실행 전후로 CloudWatch `CPUCreditBalance`(남은 크레딧)와 `CPUSurplusCreditsCharged`(요금이 붙은 초과 크레딧)를 본다(6절 12). 전량 재실행이 드물어 CloudWatch 경보는 두지 않고 재실행 때 직접 확인한다
+  - db.t4g.small(0.051달러/시간, 월 37.23달러, micro보다 월 18.98달러 많음) 전환 기준: 한 달 초과 요금이 18.98달러를 넘거나, 전량 재실행이 크레딧 부족으로 느려져 일정에 영향을 줄 때. small도 무제한 모드라 초과 요금 구조는 같다
 - 비용이 더 급하면 B로 내려가는 최소안을 4절에 둠
 
 ### 3.2 원문 저장소(S3)
@@ -338,7 +344,12 @@ s3://signal-data-{접미어}/
   - 탄력적 IP를 해제하면 같은 주소를 다시 받을 수 없음(다른 계정에 할당되지 않았을 때만 `allocate-address --address`로 되찾을 수 있음). AWS에는 탄력적 IP 자체의 삭제 방지 설정이 없어, IAM 정책 `signal-protect-eip`로 이 탄력적 IP의 해제(`ec2:ReleaseAddress`)를 거부하고 그룹 `signal-team`과 관리자 사용자 2명에 붙임(11월 8일). 관리자는 정책을 뗄 수 있으므로 실수 방지 수준
   - 공인 IP는 SSM `/signal/infra/eip_public_ip`(String)에 적고 저장소에는 적지 않음
   - 탄력적 IP 할당 자원과 인스턴스 연결 자원을 분리해 둠. 인스턴스를 교체해도 IP 자원은 그대로이고 연결만 새 인스턴스로 바뀜
-  - 인스턴스 교체 절차: 새 인스턴스 생성 → 탄력적 IP 연결을 새 인스턴스로 옮김 → 새 인스턴스에서 공인 IP 확인(`curl` 등으로 출구 IP 조회) → 금감원 API 시험 호출 → 이전 인스턴스 삭제
+  - 인스턴스 교체 절차(명령은 `scripts/aws/README.md` 「EC2 교체」)
+    1. 이전 인스턴스 중지, `Name` 태그를 `signal-airflow-old`로 바꿈(`04-ec2.sh`는 `signal-airflow` 인스턴스가 있으면 새로 만들지 않음)
+    2. 새 인스턴스 생성과 탄력적 IP 이동: `INSTANCE_TYPE=<종류> AMI_PARAM=<AMI 파라미터> MOVE_EIP=1 04-ec2.sh`. x86 종류(t3.small 등)는 AMI도 x86_64로 바꿈
+    3. `05-budgets.sh` 다시 실행: 예산 동작은 EC2 인스턴스 ID를 직접 가리켜, 다시 실행하지 않으면 이전 인스턴스만 멈추려 함. `aws budgets describe-budget-action`으로 대상 인스턴스 ID가 새 인스턴스인지 확인
+    4. 새 인스턴스에서 공인 IP 확인(`curl` 등으로 출구 IP 조회) → 금감원 API 시험 호출 → `10-ec2-setup.sh` 실행
+    5. 이전 인스턴스 삭제
   - 계정이 폐쇄되면 IP도 사라지고 법인 키 재신청이 필요함(3.10)
   - 탄력적 IP는 인스턴스에 붙어 있든 아니든 같은 요금이 나감(공인 IPv4 요금)
 - RDS에는 공인 IP를 붙이지 않음. 추가 IPv4 요금도 없음
@@ -555,12 +566,14 @@ s3://signal-data-{접미어}/
 - 권고안은 월말 예측이 약 43달러라 정상 운영 중에도 1단계와 2단계 예측 알림이 매달 옴. 2단계(40달러) 예측 알림이 오면 원인 확인, 3단계가 오면 최소안 전환 검토
 - 예산 금액은 크레딧 차감 전 금액으로 봄. 크레딧이 비용을 가려 알림이 오지 않는 것을 막음. AWS Budgets 예산의 비용 유형에서 크레딧 포함을 끔(`CostTypes.IncludeCredit=false`. 비용 예산의 기본값은 포함). 크레딧을 포함해 집계하면 크레딧이 남아 있는 동안 실제 비용이 0달러 근처라 중지 동작이 실행되지 않으므로, `05-budgets.sh`는 크레딧을 포함하는 예산이면 멈춤(11월 15일 PR #35 리뷰)
 - AWS Budgets는 알림만 보내고 자원을 멈추지 않음. 3단계(실제 비용 50달러) 도달 시 EC2를 중지하는 예산 동작(Budgets actions)을 추가
-  - 동작: EC2 인스턴스 중지. RDS와 S3는 데이터 보존을 위해 건드리지 않음
+  - 동작: EC2 인스턴스와 RDS `signal-db` 중지. S3는 건드리지 않음. RDS는 시간당 과금 항목 중 가장 크고(4절), 멈춰도 데이터와 자동 백업이 남으므로 중지 대상에 넣음(12월 8일 확정, 이슈 #36)
+  - 멈춘 RDS는 7일 뒤 AWS가 자동으로 다시 켬(RDS 사용 설명서 「Stopping an Amazon RDS DB instance temporarily」). 예산 동작은 같은 예산 기간에 다시 실행되지 않으므로, 원인을 확인하기 전에 다시 켜졌으면 PM(대현)이 `aws rds stop-db-instance --db-instance-identifier signal-db`로 다시 멈춤. 원인 확인이 7일을 넘기면 6일마다 같은 명령을 실행
   - 실행 방식: 승인 없이 자동 실행
-  - 한계: 50달러는 보장된 지출 상한이 아니라 운영 목표임. AWS Budgets의 비용 데이터는 보통 8~12시간 간격으로 갱신되어 EC2 중지가 늦어질 수 있고, EC2를 중지해도 RDS 실행 비용과 S3 저장 비용은 계속 나가므로 월 지출이 50달러를 넘을 수 있음
+  - 한계: 50달러는 보장된 지출 상한이 아니라 운영 목표임. AWS Budgets의 비용 데이터는 보통 8~12시간 간격으로 갱신되어 EC2·RDS 중지가 늦어질 수 있고, 둘을 중지해도 탄력적 IP·EBS·RDS 저장 공간·S3 저장 비용은 계속 나가므로 월 지출이 50달러를 넘을 수 있음
   - 다시 켜는 것은 PM(대현)이 원인 확인 후 수동
-  - 예산 동작이 EC2를 멈추려면 `budgets.amazonaws.com`이 맡는 실행 역할(`ec2:StopInstances`, `ssm:StartAutomationExecution` 허용)이 필요. 구축 확인 단계에서 임계값을 낮춰 실제로 중지되는지 시험(6절)
-  - 구축 값(11월 8일 결정, `scripts/aws/05-budgets.sh`): 기존 예산 `monthly-50usd`에 동작 1개. 실제 비용(ACTUAL) 100%, `RUN_SSM_DOCUMENTS`/`STOP_EC2_INSTANCES`, 대상 `signal-airflow`, 자동 승인. 실행 역할 `signal-budgets-stop-ec2`에 AWS 관리형 정책 `AWSBudgetsActions_RolePolicyForResourceAdministrationWithSSM`을 붙이고, 정책 내용이 넓으면 위 두 권한만 넣은 정책으로 바꿈(「미결」). 동작 알림은 PM(대현)·데이터 엔지니어링·인프라(주영), 메일 주소는 실행 때 인자로 넘김
+  - 예산 동작이 EC2·RDS를 멈추려면 `budgets.amazonaws.com`이 맡는 실행 역할이 필요. 구축 확인 단계에서 임계값을 낮춰 실제로 중지되는지 시험(6절)
+  - 구축 값(11월 8일 결정, 12월 8일 RDS 추가, `scripts/aws/05-budgets.sh`): 기존 예산 `monthly-50usd`에 동작 2개. 동작 정의 하나에 하위 유형이 하나라 나눔. 둘 다 실제 비용(ACTUAL) 100%, `RUN_SSM_DOCUMENTS`, 자동 승인이고 하위 유형과 대상만 다름: `STOP_EC2_INSTANCES`(`signal-airflow`), `STOP_RDS_INSTANCES`(`signal-db`). 동작 알림은 PM(대현)·데이터 엔지니어링·인프라(주영), 메일 주소는 실행 때 인자로 넘김
+  - 실행 역할 `signal-budgets-stop-ec2`(EC2만 멈추던 때 정한 이름. 바꾸면 역할을 새로 만들어야 해서 유지)에 AWS 관리형 정책 `AWSBudgetsActions_RolePolicyForResourceAdministrationWithSSM`을 붙임. 12월 8일 내용 확인: EC2·RDS 시작·중지·조회(`rds:StopDBInstance` 포함)는 SSM을 거친 호출일 때만(`aws:CalledVia` 조건), `ssm:StartAutomationExecution`은 EC2·RDS 시작·중지 자동화 문서 4개에만 허용. 범위가 좁아 그대로 씀
 - 크레딧 잔액 확인: 매주 월요일 PM(대현)이 결제 콘솔에서 확인하고, 사람이 놓치는 경우에 대비해 알림으로 보강
   - 크레딧 차감 후 금액(실제 청구액) 기준 예산을 하나 더 두고 1달러 초과 시 알림. 크레딧이 다 떨어져 실제 청구가 시작되면 바로 알 수 있음
   - 무료 요금제 종료 안내 메일을 받는 주소가 PM(대현) 계정 메일인지 계정 생성 때 확인
@@ -606,6 +619,7 @@ s3://signal-data-{접미어}/
 
 - S3 게이트웨이 엔드포인트: EC2에서 S3로 가는 요청을 VPC 안 경로로 보냄. 요금 없음. 사설 서브넷에서도 S3에 닿을 수 있게 되어 나중에 구성을 바꿀 때도 그대로 씀
 - 최소안의 탄력적 IP는 인스턴스가 꺼진 동안에도 요금이 나가므로 730시간 전부 계산. EBS 볼륨도 인스턴스가 꺼진 동안 요금이 나감
+- RDS db.t4g CPU 초과 요금은 표에 넣지 않음. 24시간 평균 CPU 사용률이 기준선을 넘을 때만 붙고 최대 하루 약 3.24달러(3.1 「CPU 초과 요금 위험」). 전량 재실행 뒤 `CPUSurplusCreditsCharged`로 실측해 크면 표에 넣음
 - 저장 항목(EBS·RDS 저장·백업)은 용량 가정값. EBS 볼륨 크기는 생성 때 정하고, RDS 저장 공간은 최소 할당 20GB, S3 덤프는 첫 덤프 뒤 실측해 고침
 - 금투협이 Phase 1에 들어오면 S3에 10월 0.52, 11월 1.04, 12월 1.56달러(추정)가 더해짐
 
@@ -722,7 +736,8 @@ flowchart LR
     - Session Manager로 4인 모두 접속
     - S3 `raw/`: 조건부 쓰기 성공, 같은 키 재쓰기 실패, 조건 없는 쓰기 거부, 삭제 거부
     - S3 `raw/`: `If-None-Match` 없는 멀티파트 업로드 완료가 거부되는지, 8MB 넘는 파일을 `put_object(..., IfNoneMatch='*')`로 쓸 수 있는지
-    - Budgets 중지 동작: 임계값을 낮춰(`BUDGET_THRESHOLD=1`로 `05-budgets.sh`) EC2가 실제로 중지되는지 시험한 뒤, EC2를 다시 켜고 동작을 `RESET_BUDGET_ACTION`으로 `STANDBY`에 되돌린 다음 100%로 다시 실행(명령은 `scripts/aws/README.md`)
+    - Budgets 중지 동작: 임계값을 낮춰(`BUDGET_THRESHOLD=1`로 `05-budgets.sh`) EC2와 RDS가 모두 실제로 중지되는지 시험한 뒤, 둘을 다시 켜고 동작 2개를 `RESET_BUDGET_ACTION`으로 `STANDBY`에 되돌린 다음 100%로 다시 실행(명령은 `scripts/aws/README.md`). `05-budgets.sh`를 다시 실행해도 동작 수가 2개인지 확인
+    - RDS CPU 초과 요금(3.1): 첫 전량 재실행 전후로 CloudWatch `CPUCreditBalance`·`CPUSurplusCreditsCharged`를 보고 `CPUSurplusCreditsCharged` 값을 기록
     - S3 `derived/`: 같은 키 덮어쓰기 성공, 이전 버전 남음
     - EC2 역할 권한: EC2에서 `aws ssm get-parameter --name /signal/rds/master_password --with-decryption`이 AccessDenied, `deploy/`에 쓰기가 AccessDenied
     - 대시보드 사용자 `signal-dashboard-reader` 키로 `exports/official.json` 읽기 성공, `raw/`·`runs/` 읽기와 `exports/` 쓰기는 AccessDenied
@@ -785,7 +800,6 @@ flowchart LR
 | `signal-team`의 EC2 명령 실행 권한(Session Manager 셸, Run Command 등) 정리. `PowerUserAccess`를 유지할지, 필요한 권한만 담은 정책(포트 전달만 허용 등)으로 바꿀지(3.8, 11월 22일 PR #35 리뷰) | PM(대현), 데이터 엔지니어링·인프라(주영) | AWS 자원 생성 전 |
 | 금감원 법인 키 신청 담당 | PM(대현)이 지정 | 탄력적 IP 할당 직후 |
 | `deploy/` 접두어 쓰기 규칙·보관 기간. 지금 스크립트 값은 가정(조건 없는 쓰기, 30일, 이전 버전 1일) | 데이터 엔지니어링·인프라(주영), PM(대현) | CodeDeploy 구축 전(Week 8) |
-| Budgets 실행 역할의 관리형 정책(`AWSBudgetsActions_RolePolicyForResourceAdministrationWithSSM`) 내용 확인. 넓으면 `ec2:StopInstances`·`ssm:StartAutomationExecution`만 넣은 정책으로 바꿈 | 데이터 엔지니어링·인프라(주영) | `05-budgets.sh` 실행 전 |
 | RDS 생성 요청의 Database Insights Standard 인자(`DatabaseInsightsMode`, Performance Insights 7일)와 연장 지원 끔이 그대로 받아지는지. 로컬 모의 서버로는 확인하지 못함 | 데이터 엔지니어링·인프라(주영) | `03-rds.sh` 실행 때 |
 | Terraform 백업 코드가 계정 리전 네임스페이스 버킷을 지원하는지 | 데이터 엔지니어링·인프라(주영) | Terraform 백업 코드 작성 때 |
 | 기존 버킷에 버킷 정책의 나머지 2문장을 언제 적용할지(`02-s3.sh` 기본 실행은 HTTPS 강제와 `raw/`·`runs/`·`assets/` 삭제 거부 2문장만 적용). `eval/` 읽기 제한(`ENFORCE_EVAL_READ_DENY=1`)은 예외 역할 `signal-eval`이 없으면 중단하고, 같은 키가 없을 때만 쓰기 강제(`ENFORCE_CONDITIONAL_WRITE=1`)는 `20-upload-raw-root.py` 전환 뒤 적용 | PM(대현)·데이터 엔지니어링·인프라(주영) | 축 4 판정 합의가 끝난 뒤(`eval/` 정답 파일 업로드 전) |
