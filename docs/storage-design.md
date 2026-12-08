@@ -164,9 +164,10 @@ s3://signal-data-{접미어}/
   eval/human-eval/{id}/
   eval/sanction-validation/{버전}/
   exports/official.json
-  exports/runs/{score_run_id}/scores.parquet
-  exports/runs/{score_run_id}/sensitivity/
-  exports/runs/{score_run_id}/dashboard_documents.parquet  # 대시보드 전용 내보내기(칼럼 미결)
+  exports/runs/{score_run_id}/dashboard_documents.parquet  # 대시보드 전용 내보내기(문서 전문 제외, 3.9)
+  exports/runs/{score_run_id}/axis4_judgments.parquet
+  exports/runs/{score_run_id}/residual_summary.json
+  exports/runs/{score_run_id}/{선택 파일}               # sanction_validation.parquet 등(3.9)
   backups/postgres/{YYYY-MM-DD}/signal.dump          # + signal.dump.sha256 (3.7)
   deploy/{커밋}.zip                                   # CodeDeploy 배포 묶음(Week 8, 아키텍처 v2 그림 반영 목록 8)
 ```
@@ -182,7 +183,7 @@ s3://signal-data-{접미어}/
 | `runs/` | 실행 입력·선택·모집단 manifest, 추출 시도 기록(`extraction_attempts.jsonl`), 채점 입력(`documents.parquet`·`excluded.parquet`), LLM 호출 요청·응답. 완료 후 불변. 채점 입력 파일(inputs.json, selection.json, 두 parquet)은 실행 시작 때 한 번 쓰고 바꾸지 않음. 두 parquet의 sha256은 inputs.json에 기록. 실패한 채점 실행을 다시 돌릴 때는 새 score_run_id 발급 |
 | `assets/` | 사전·작성기준 판·지표·프롬프트·형태소 분석기·규칙 파일. 종류는 `dictionaries`, `standards`(작성기준 시행일별 판), `metrics`(지표 정의·가중치·기준집단), `prompts`, `morph`(형태소 분석기 버전·옵션), `rules`(KRX ETF 이름 대응표(10월 4일 추가, 수집 코드가 읽음), 표준문안·표 판정). `config_manifest`가 경로와 sha256을 가리킴 |
 | `eval/` | 접근 제한. 파일럿(`pilot/`), 사람 평가(`human-eval/`), 제재 사례 검증(`sanction-validation/`: 매핑표·대조군). 평가용 사례는 규칙을 만들 때 보지 않도록 하위 폴더를 분리하고, 전용 IAM 역할만 읽을 수 있음 |
-| `exports/` | `official.json`은 현재 공식 채점 실행을 가리키는 포인터로 `is_official` 전환 때만 갱신. `runs/{score_run_id}/`에는 채점 결과(`scores.parquet`, `sensitivity/`)와 대시보드 전용 내보내기(`dashboard_documents.parquet`, 3.9)만 둠 |
+| `exports/` | `official.json`은 현재 공식 채점 실행을 가리키는 포인터로 `is_official` 전환 때만 갱신. `runs/{score_run_id}/`에는 대시보드가 읽는 내보내기 파일(`dashboard_documents.parquet`, `axis4_judgments.parquet`, `residual_summary.json`과 선택 파일, 3.9)만 둠 |
 | `backups/` | PostgreSQL 덤프와 해시 파일 |
 | `deploy/` | CodeDeploy 배포 묶음. GitHub Actions(OIDC 역할)가 쓰고 EC2의 CodeDeploy 에이전트가 읽음. 쓰기 규칙·보관 기간은 「미결」(아래 표의 값은 가정) |
 
@@ -512,7 +513,7 @@ s3://signal-data-{접미어}/
 
 ### 3.9 대시보드 연결
 
-- 대시보드가 DB를 직접 읽을지, 공개 URL을 허용할지는 PM(대현)·데이터 사이언스(다빈)가 Week 7에 결정(10월 14일 11차 미팅에서 미룸)
+- **확정(11월 28일 PM(대현) 결정)**: **A'안(Streamlit Community Cloud + S3 내보내기 파일 `exports/`)**, 외부 공개(읽기 전용, 11월 25일 PM 결정). 앱 코드는 `signal-pipeline` 저장소 안 `dashboard/` 폴더(`dashboard/app.py`, 의존성은 `dashboard/requirements.txt`로 EC2 `uv.lock`과 분리). S3 데이터 버킷(`signal-data-{계정 ID}`, 3.2)은 이미 있으나 대시보드 계약 형식의 파일은 아직 없으므로, 로컬 내보내기 파일(signal-data `exports/dashboard/`)로 화면 작업을 선착수한다. 공식 채점 실행을 이 형식으로 내보낸 뒤 `DASHBOARD_DATA_ROOT`만 `s3://signal-data-{계정 ID}/exports`로 전환한다. 로컬 `exports/dashboard/` 아래 내용은 S3 `exports/` 바로 아래로 올린다(`exports/dashboard/`로 올리지 않음). 연결 담당은 데이터 엔지니어링·인프라(주영)로 재배정(11월 28일). 상세 파일 계약과 3화면 와이어프레임은 signal-pipeline `docs/dashboard-design.md`
 
 | 선택지 | 비용 | DB 연결 | 위험 |
 |---|---|---|---|
@@ -522,20 +523,19 @@ s3://signal-data-{접미어}/
 | C. Grafana Cloud 무료(3명) | 무료 | A와 같이 외부에서 RDS에 접속해야 함 | DB 공개 |
 | D. QuickSight | 비쌈(단가 미확인) | VPC 연결 가능 | 예산 초과 |
 
-권고: A'(Week 7 결정 대기)
+확정: A' (11월 28일 PM(대현) 결정)
 
 - 근거
-  - RDS를 인터넷에 열지 않으면서 무료로 4인 이상이 볼 수 있는 유일한 선택지
+  - RDS를 인터넷에 열지 않으면서 무료로 외부 공개·4인 열람이 가능한 유일한 선택지
   - 대시보드가 보여줄 점수는 `is_official=true`인 채점 실행 하나의 것이므로([데이터 테이블·ERD 설계](https://github.com/BOAZ-Signal-Team-26/signal-pipeline/blob/dev/docs/data-model.md) 「실행과 비교 모집단」) 실행 단위 파일 내보내기와 맞음
 - 연결
-  - 채점 DAG 마지막 작업이 `exports/runs/{score_run_id}/`에 `scores.parquet`, `sensitivity/`, 대시보드 전용 내보내기 `dashboard_documents.parquet`를 씀. 채점 입력 `documents.parquet`는 `runs/{score_run_id}/`에 있고 대시보드는 읽지 않음(PR #43)
-  - `dashboard_documents.parquet`에 담을 칼럼은 미결: 드릴다운에 필요한 칼럼만 담는 안과 문서 전문까지 담는 안. 전문은 행마다 수십만 자라 파일이 GB 규모가 될 수 있고 Streamlit 메모리를 넘을 위험이 있음. 결정은 데이터 사이언스(다빈)·PM(대현), 대시보드 구현 전(「미결」)
+  - 채점 DAG 마지막 작업이 `exports/runs/{score_run_id}/`에 `dashboard_documents.parquet`, `axis4_judgments.parquet`, `residual_summary.json`, 선택 파일(`sanction_validation.parquet`, `sanction_summary.json`, `section_scores.parquet`, `sensitivity_summary.json`)을 씀. 채점 입력 `documents.parquet`는 `runs/{score_run_id}/`에 있고 대시보드는 읽지 않음(PR #43)
+  - `dashboard_documents.parquet` 칼럼 확정(11월 28일 PM(대현) 결정): **문서 전문을 제외하고 드릴다운에 필요한 요약·잔차·집계 칼럼만 담음.** 근거 인용 문장은 `axis4_judgments.parquet`에 별도 보관(로컬 489건 실측 합계 약 685KB로 Streamlit Community Cloud 메모리 한도보다 훨씬 작음)
   - 서버 측 복사(CopyObject)로 이 파일을 만들면 태그가 원본에서 복사되므로 `--tagging-directive REPLACE`와 태그 `official=no`를 줘야 90일 만료 규칙이 적용됨
   - 대시보드 IAM 사용자에게 `runs/` 읽기를 주지 않는 이유: 최소 권한. `runs/`는 영구 보관이라 키가 유출되면 모든 과거 실행이 노출됨
   - 같은 작업이 `is_official`이 바뀔 때만 `exports/official.json`(현재 공식 채점 실행 포인터)을 갱신. 대시보드는 이 포인터를 먼저 읽고 가리키는 실행 폴더를 읽음
   - `exports/runs/`는 90일 보관, 단 `official.json`이 가리키는 공식 실행 폴더는 만료 제외. `official.json`은 영구(3.2)
-  - Streamlit 앱 비밀값에 대시보드 전용 IAM 사용자 키(`exports/` 읽기만) 저장
-- 10월 14일에 DB 직접 읽기가 필수로 정해지면 B(Metabase)를 별도 t4g.small로 두는 안을 다시 비용 계산
+  - Streamlit 앱 비밀값에 대시보드 전용 IAM 사용자 키(`exports/` 읽기만)와 `DASHBOARD_DATA_ROOT` 저장
 
 ### 3.10 비용 통제
 
@@ -628,7 +628,7 @@ s3://signal-data-{접미어}/
 ## 5. 구성 그림
 
 - 아키텍처 v2 그림 반영 목록(11월 8일 데이터 엔지니어링·인프라(주영))에 맞춘 그림. 인프라 항목의 정본은 `scripts/aws/` 스크립트이고, DAG 구성의 정본은 signal-pipeline `docs/architecture.md`와 DAG 코드
-- 대시보드 연결은 3.9 권고안(미결)을 그림
+- 대시보드 연결은 3.9 확정안(A'안, 11월 28일)을 그림
 
 ```mermaid
 flowchart LR
@@ -663,7 +663,7 @@ flowchart LR
 
     BEDROCK["Amazon Bedrock Nova 2 Lite<br/>(PM 개인 계정)"]
     GHA["GitHub Actions"]
-    DASH["대시보드<br/>Streamlit Community Cloud<br/>(3.9 권고안, 미결)"]
+    DASH["대시보드<br/>Streamlit Community Cloud<br/>(3.9 확정안)"]
     TEAM["IAM 사용자 4명<br/>(관리자 2, PowerUser 2)"]
 
     EXTRACT -- "수집 요청(출구 IP = 탄력적 IP)" --> IGW --> EXT
@@ -768,7 +768,6 @@ flowchart LR
 
 | 질문 | 결정 필요 주체 | 필요 시점 |
 |---|---|---|
-| 대시보드가 DB를 직접 읽는지, 공개 URL을 허용하는지. 권고는 S3 내보내기 파일 + Streamlit Community Cloud(3.9) | PM(대현)·데이터 사이언스(다빈) | Week 7 (10월 14일 11차 미팅에서 미룸) |
 | 금투협을 Phase 1에 포함하는지(결정 대기 D). S3 용량·비용 표가 바뀜. 10월 18일 기준 ERD v2.2(signal-pipeline dev)에서 미결 | 팀 | S3 비용 표 확정 전 |
 | 무료 요금제 인스턴스 제한(t3.small·t4g.small까지, t3.medium 불가) 공식 확인. 2차 출처 값임 | PM(대현) | AWS 계정 생성 직후 |
 | 무료 요금제에서 RDS db.t4g.micro와 EventBridge Scheduler를 쓸 수 있는지 | PM(대현) | AWS 계정 생성 직후 |
@@ -780,7 +779,6 @@ flowchart LR
 | `document.distributor_id` 외래 키를 두지 않고 적재 검증으로 대체하는 판단을 ERD에 반영할지. 10월 18일 기준 ERD v2.2(signal-pipeline dev) DBML에는 외래 키가 남아 있음 | PM(대현) | DB 초기화(6절 11) 전 |
 | 평가 자료 접근 분리의 DB 쪽(검토 번호 B4): `eval` 스키마를 둘지. 저장소 쪽은 `eval/` 접두어 + 전용 IAM 역할로 확정 | 팀 | evaluation 표 추가 전 |
 | `eval/` 전용 IAM 역할 이름. 후보 `signal-eval`로 버킷 정책에 들어가 있음. 바꾸면 `EVAL_ROLE=<이름>`으로 `02-s3.sh`를 다시 실행 | PM(대현) | 평가 자료를 올리기 전 |
-| `exports/runs/{score_run_id}/dashboard_documents.parquet`에 담을 칼럼: 드릴다운에 필요한 칼럼만 vs 문서 전문 포함(전문은 GB 규모 가능, Streamlit 메모리 위험)(3.9) | 데이터 사이언스(다빈)·PM(대현) | 대시보드 구현 전 |
 | 계정 폐쇄 대비 AWS 밖 백업 보관처 | PM(대현) | 11월 15일 |
 | 사람 계정 MFA 미설정 결정 재검토. 장기 액세스 키가 유출되면 관리자 키로는 버킷 정책·RDS 보호가 풀림. 사용자별 MFA는 Organizations 없이 켤 수 있음(11월 16일 PR #35 리뷰) | PM(대현) | AWS 자원 생성 전 |
 | `signal-team`의 EC2 명령 실행 권한(Session Manager 셸, Run Command 등) 정리. `PowerUserAccess`를 유지할지, 필요한 권한만 담은 정책(포트 전달만 허용 등)으로 바꿀지(3.8, 11월 22일 PR #35 리뷰) | PM(대현), 데이터 엔지니어링·인프라(주영) | AWS 자원 생성 전 |
