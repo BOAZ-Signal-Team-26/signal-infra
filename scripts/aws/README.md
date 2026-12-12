@@ -53,7 +53,30 @@
 Streamlit Community Cloud는 AWS 역할을 맡을 수 없어 `signal-dashboard-reader`의 접근 키를 앱 비밀값에 넣는다(설계 문서 3.8·3.9). 키 값은 Streamlit 비밀값에만 두고 SSM·저장소·채팅·메모에 남기지 않는다.
 
 - 처음 만들기: `aws iam create-access-key --user-name signal-dashboard-reader`의 출력을 화면에서 바로 Streamlit 앱 설정의 비밀값(Secrets)에 옮긴다. 비밀값에는 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION = "ap-northeast-2"`, `DASHBOARD_DATA_ROOT = "s3://<버킷>/exports"`를 둔다
-- 확인: 이 키로 `aws s3api get-object --bucket <버킷> --key exports/official.json /dev/stdout`이 성공하고, `raw/`·`runs/`의 객체 읽기와 `exports/` 쓰기는 AccessDenied여야 한다
+- 확인: 이 키로 `exports/official.json` 읽기는 성공하고, `raw/`·`runs/`의 객체 읽기와 `exports/` 쓰기는 AccessDenied여야 한다
+  1. 관리자 자격 증명으로 `raw/`·`runs/`에 실제로 있는 키를 하나씩 찾는다: `aws s3api list-objects-v2 --bucket <버킷> --prefix raw/ --max-items 1 --query 'Contents[0].Key'`(`runs/`도 같음). 이 사용자는 목록 조회(`s3:ListBucket`) 권한이 없어 없는 키도 AccessDenied가 나므로, 있는 키로 시험해야 읽기 거부를 확인할 수 있다
+  2. 아래 명령을 실행하고 입력 칸에 버킷, 1번의 두 키, 대시보드 사용자의 접근 키를 넣는다. 키는 명령 인자가 아니라 입력으로 받아 `bash` 하위 셸의 환경 변수로만 쓰므로 셸 기록과 파일(`~/.aws/credentials` 등)에 남지 않는다. 비밀 접근 키는 화면에 보이지 않는다
+  3. 첫 줄에 `signal-dashboard-reader`의 ARN이 나오는지 보고, 1번은 파일 크기가, 2~4번은 `AccessDenied`가 나오는지 본다. 입력이 비어 있거나 ARN이 대시보드 사용자가 아니면 시험 전에 멈춘다. 기본 프로필 등 다른 자격 증명으로 넘어가지 않도록 자격 증명 파일과 설정 파일도 읽지 않게 했다
+  4. 4번이 성공하면 정책이 잘못된 것이다. 출력된 시험 키와 버전 ID로 그 버전만 관리자 자격 증명으로 지우고(`aws s3api delete-object --bucket <버킷> --key <시험 키> --version-id <버전 ID>`) 정책을 다시 확인한다. 버킷 버전 관리가 켜져 있어 키만 지우면 시험 버전이 남는다. 시험 키는 실행마다 새 이름이라 기존 객체를 가리지 않는다
+
+```bash
+bash -c '
+  read -rp "버킷: " B; read -rp "raw/ 키: " RAW_KEY; read -rp "runs/ 키: " RUNS_KEY
+  read -rp "접근 키 ID: " AWS_ACCESS_KEY_ID; read -rsp "비밀 접근 키: " AWS_SECRET_ACCESS_KEY; echo
+  [ -n "$AWS_ACCESS_KEY_ID" ] && [ -n "$AWS_SECRET_ACCESS_KEY" ] || { echo "접근 키 입력이 비어 있어 멈춤"; exit 1; }
+  export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION=ap-northeast-2
+  export AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_CONFIG_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true
+  unset AWS_PROFILE AWS_SESSION_TOKEN
+  ARN=$(aws sts get-caller-identity --query Arn --output text) || exit 1; echo "$ARN"
+  case "$ARN" in */signal-dashboard-reader) ;; *) echo "대시보드 사용자가 아니어서 멈춤"; exit 1;; esac
+  echo "1. exports/official.json 읽기(성공해야 함)"; aws s3api get-object --bucket "$B" --key exports/official.json /dev/null --query ContentLength
+  echo "2. raw/ 읽기(AccessDenied여야 함)"; aws s3api get-object --bucket "$B" --key "$RAW_KEY" /dev/null
+  echo "3. runs/ 읽기(AccessDenied여야 함)"; aws s3api get-object --bucket "$B" --key "$RUNS_KEY" /dev/null
+  K="exports/permission-check-$(date +%Y%m%dT%H%M%S)"
+  echo "4. exports/ 쓰기(AccessDenied여야 함), 시험 키 $K"; aws s3api put-object --bucket "$B" --key "$K" --query VersionId --output text
+'
+```
+
 - 90일 교체(사용자당 키는 2개까지라 교체 중에만 2개가 된다)
   1. 새 키 생성: `aws iam create-access-key --user-name signal-dashboard-reader`
   2. Streamlit 비밀값의 두 키 값을 새 키로 바꾸고 앱을 다시 시작한다
@@ -61,6 +84,7 @@ Streamlit Community Cloud는 AWS 역할을 맡을 수 없어 `signal-dashboard-r
   4. 이전 키 비활성화: `aws iam update-access-key --user-name signal-dashboard-reader --access-key-id <이전 키 ID> --status Inactive`. 하루 동안 대시보드 오류가 없는지 본다
   5. 이전 키 삭제: `aws iam delete-access-key --user-name signal-dashboard-reader --access-key-id <이전 키 ID>`
 - 키 생성일 확인: `aws iam list-access-keys --user-name signal-dashboard-reader --query 'AccessKeyMetadata[].[AccessKeyId,Status,CreateDate]'`
+
 ## EC2 교체
 
 메모리 합격 기준을 넘어 t3.small로 바꾸는 경우 등. 탄력적 IP는 그대로 두고 연결만 옮긴다(설계 문서 3.4).
@@ -87,8 +111,7 @@ Streamlit Community Cloud는 AWS 역할을 맡을 수 없어 `signal-dashboard-r
 
 | 스크립트 | 확인하는 것 | 확인하지 못하는 것 |
 |---|---|---|
-| `local-test/moto-test.sh` | 00~06·08이 모의 AWS(moto)에서 끝까지 돌고, 두 번 실행해도 자원이 늘지 않고, 이름·태그·주요 설정이 결정값과 같은지. EC2 역할의 DB 비밀번호 거부 문, 버킷 정책의 TLS 거부 문, 할당 ID가 바뀐 `signal-protect-eip` 정책을 다시 실행할 때 고치는지, 크레딧을 포함하는 예산이면 5번이 멈추는지 | 버킷 정책·IAM 거부의 실제 평가, 계정 리전 네임스페이스 이름 규칙, RDS 엔진 버전 검증, Budgets 동작(모의 서버 미지원) |
-| `local-test/moto-test.sh` | 00~06이 모의 AWS(moto)에서 끝까지 돌고, 두 번 실행해도 자원이 늘지 않고, 이름·태그·주요 설정이 결정값과 같은지. EC2 역할의 DB 비밀번호 거부 문, 버킷 정책의 TLS 거부 문, 할당 ID가 바뀐 `signal-protect-eip` 정책을 다시 실행할 때 고치는지, 크레딧을 포함하는 예산이면 5번이 멈추는지, EC2 교체(이전 인스턴스 이름 변경 → t3.small x86_64로 4번, `MOVE_EIP=1` 없으면 멈춤, 탄력적 IP가 새 인스턴스로 옮겨짐) | 버킷 정책·IAM 거부의 실제 평가, 계정 리전 네임스페이스 이름 규칙, RDS 엔진 버전 검증, Budgets 동작(모의 서버 미지원) |
+| `local-test/moto-test.sh` | 00~06·08이 모의 AWS(moto)에서 끝까지 돌고, 두 번 실행해도 자원이 늘지 않고, 이름·태그·주요 설정이 결정값과 같은지. EC2 역할의 DB 비밀번호 거부 문, 버킷 정책의 TLS 거부 문, 할당 ID가 바뀐 `signal-protect-eip` 정책을 다시 실행할 때 고치는지, 크레딧을 포함하는 예산이면 5번이 멈추는지, 대시보드 사용자에 `exports/*` `s3:GetObject` 인라인 정책 하나만 있고 관리형 정책·그룹·접근 키가 없는지, EC2 교체(이전 인스턴스 이름 변경 → t3.small x86_64로 4번, `MOVE_EIP=1` 없으면 멈춤, 탄력적 IP가 새 인스턴스로 옮겨짐) | 버킷 정책·IAM 거부의 실제 평가, 계정 리전 네임스페이스 이름 규칙, RDS 엔진 버전 검증, Budgets 동작(모의 서버 미지원) |
 | `local-test/ec2-sim.sh --raw-dir <RAW_ROOT> [--rerun]` | 10번을 Amazon Linux 2023 arm64 컨테이너(systemd, 메모리 2GB·CPU 2개)에서 그대로 실행하고, 유휴·추출 병렬 2 처리 중 메모리를 1초 간격으로 기록. 메타데이터 DB 연결은 모의 RDS의 자체 서명 인증서로 `verify-full`. `--rerun`이면 10번을 한 번 더 실행 | cgroup에 잡히지 않는 커널 공용 메모리와 OS 기본 프로세스 일부, 스왑 2GB(Docker VM 스왑 1GB를 씀)와 스왑 단계의 다시 실행, 중간에 끊긴 뒤 다시 실행, RDS 공식 CA 묶음 내려받기, CPU 크레딧 |
 
 - 두 스크립트 모두 Docker가 필요하다. 끝나면 컨테이너를 지운다(`ec2-sim.sh --keep`이면 남김)
