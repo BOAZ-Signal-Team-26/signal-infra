@@ -56,19 +56,24 @@ Streamlit Community Cloud는 AWS 역할을 맡을 수 없어 `signal-dashboard-r
 - 확인: 이 키로 `exports/official.json` 읽기는 성공하고, `raw/`·`runs/`의 객체 읽기와 `exports/` 쓰기는 AccessDenied여야 한다
   1. 관리자 자격 증명으로 `raw/`·`runs/`에 실제로 있는 키를 하나씩 찾는다: `aws s3api list-objects-v2 --bucket <버킷> --prefix raw/ --max-items 1 --query 'Contents[0].Key'`(`runs/`도 같음). 이 사용자는 목록 조회(`s3:ListBucket`) 권한이 없어 없는 키도 AccessDenied가 나므로, 있는 키로 시험해야 읽기 거부를 확인할 수 있다
   2. 아래 명령을 실행하고 입력 칸에 버킷, 1번의 두 키, 대시보드 사용자의 접근 키를 넣는다. 키는 명령 인자가 아니라 입력으로 받아 `bash` 하위 셸의 환경 변수로만 쓰므로 셸 기록과 파일(`~/.aws/credentials` 등)에 남지 않는다. 비밀 접근 키는 화면에 보이지 않는다
-  3. 첫 줄에 `signal-dashboard-reader`의 ARN이 나오는지 보고, 1번은 파일 크기가, 2~4번은 `AccessDenied`가 나오는지 본다. 4번이 성공하면 `exports/permission-check`를 관리자 자격 증명으로 지우고 정책을 다시 확인한다
+  3. 첫 줄에 `signal-dashboard-reader`의 ARN이 나오는지 보고, 1번은 파일 크기가, 2~4번은 `AccessDenied`가 나오는지 본다. 입력이 비어 있거나 ARN이 대시보드 사용자가 아니면 시험 전에 멈춘다. 기본 프로필 등 다른 자격 증명으로 넘어가지 않도록 자격 증명 파일과 설정 파일도 읽지 않게 했다
+  4. 4번이 성공하면 정책이 잘못된 것이다. 출력된 시험 키와 버전 ID로 그 버전만 관리자 자격 증명으로 지우고(`aws s3api delete-object --bucket <버킷> --key <시험 키> --version-id <버전 ID>`) 정책을 다시 확인한다. 버킷 버전 관리가 켜져 있어 키만 지우면 시험 버전이 남는다. 시험 키는 실행마다 새 이름이라 기존 객체를 가리지 않는다
 
 ```bash
 bash -c '
   read -rp "버킷: " B; read -rp "raw/ 키: " RAW_KEY; read -rp "runs/ 키: " RUNS_KEY
   read -rp "접근 키 ID: " AWS_ACCESS_KEY_ID; read -rsp "비밀 접근 키: " AWS_SECRET_ACCESS_KEY; echo
+  [ -n "$AWS_ACCESS_KEY_ID" ] && [ -n "$AWS_SECRET_ACCESS_KEY" ] || { echo "접근 키 입력이 비어 있어 멈춤"; exit 1; }
   export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION=ap-northeast-2
+  export AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_CONFIG_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true
   unset AWS_PROFILE AWS_SESSION_TOKEN
-  aws sts get-caller-identity --query Arn --output text
+  ARN=$(aws sts get-caller-identity --query Arn --output text) || exit 1; echo "$ARN"
+  case "$ARN" in */signal-dashboard-reader) ;; *) echo "대시보드 사용자가 아니어서 멈춤"; exit 1;; esac
   echo "1. exports/official.json 읽기(성공해야 함)"; aws s3api get-object --bucket "$B" --key exports/official.json /dev/null --query ContentLength
   echo "2. raw/ 읽기(AccessDenied여야 함)"; aws s3api get-object --bucket "$B" --key "$RAW_KEY" /dev/null
   echo "3. runs/ 읽기(AccessDenied여야 함)"; aws s3api get-object --bucket "$B" --key "$RUNS_KEY" /dev/null
-  echo "4. exports/ 쓰기(AccessDenied여야 함)"; aws s3api put-object --bucket "$B" --key exports/permission-check
+  K="exports/permission-check-$(date +%Y%m%dT%H%M%S)"
+  echo "4. exports/ 쓰기(AccessDenied여야 함), 시험 키 $K"; aws s3api put-object --bucket "$B" --key "$K" --query VersionId --output text
 '
 ```
 
