@@ -1,0 +1,38 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadDictionaries",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::{{BUCKET}}/assets/dictionaries/*"
+    },
+    {
+      "Sid": "ReadScoringSecrets",
+      "Effect": "Allow",
+      "Action": "ssm:GetParameter",
+      "Resource": [
+        "arn:aws:ssm:{{REGION}}:{{ACCOUNT_ID}}:parameter/signal/llm/bedrock_api_key",
+        "arn:aws:ssm:{{REGION}}:{{ACCOUNT_ID}}:parameter/signal/scoring/api_password"
+      ]
+    },
+    {
+      "Sid": "DenyOtherParameters",
+      "Effect": "Deny",
+      "Action": "ssm:GetParameter*",
+      "NotResource": [
+        "arn:aws:ssm:{{REGION}}:{{ACCOUNT_ID}}:parameter/signal/llm/bedrock_api_key",
+        "arn:aws:ssm:{{REGION}}:{{ACCOUNT_ID}}:parameter/signal/scoring/api_password"
+      ]
+    },
+    {
+      "Sid": "DecryptSecureStringViaSsm",
+      "Effect": "Allow",
+      "Action": "kms:Decrypt",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": { "kms:ViaService": "ssm.{{REGION}}.amazonaws.com" }
+      }
+    }
+  ]
+}
