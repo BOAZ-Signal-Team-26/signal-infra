@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# 00~06·08 스크립트를 모의 AWS(moto 서버, Docker 컨테이너)에 두 번 실행한다. 실제 AWS에는 접속하지 않는다.
+# 00~06·08·11 스크립트를 모의 AWS(moto 서버, Docker 컨테이너)에 두 번 실행한다. 실제 AWS에는 접속하지 않는다.
 #
 # 확인하는 것
 # - 스크립트가 끝까지 도는지(명령·인자 형식)
 # - 두 번째 실행에서 자원이 늘지 않는지(다시 실행해도 됨)
 # - 이름·태그·주요 설정이 결정값과 같은지
 # 확인하지 못하는 것(moto가 흉내 내지 않음): 버킷 정책의 실제 거부 동작, 계정 리전 네임스페이스 이름 규칙,
-#   RDS 엔진 버전·Database Insights 값 검증, Budgets 동작 생성·실행(EC2·RDS 중지). 이것은 구축 뒤 6절 12 확인 항목으로 본다
+#   RDS 엔진 버전·Database Insights 값 검증, Budgets 동작 생성·실행(EC2·RDS 중지), CloudFront VPC 오리진(요청 형식만 확인). 이것은 구축 뒤 6절 12 확인 항목으로 본다
 #
 # 사용: scripts/aws/local-test/moto-test.sh   (Docker 필요. 끝나면 컨테이너를 지움)
 
@@ -180,4 +180,40 @@ check 교체_MOVE_EIP없으면멈춤 "$move_guard" ok
 check 교체_새인스턴스종류 "$(aws ec2 describe-instances --instance-ids "$new" --query 'Reservations[0].Instances[0].InstanceType' --output text)" t3.small
 check 교체_탄력적IP이동 "$(aws ec2 describe-addresses --filters "$f" --query 'Addresses[0].InstanceId' --output text)" "$new"
 check 교체_옛인스턴스와다름 "$([[ -n "$new" && "$new" != "$old" ]] && echo yes)" yes
+
+echo "===== 채점 서버: 11을 두 번 실행"
+# moto에 없는 VPC 오리진 명령만 대신 답한다. 만들기 요청은 AWS CLI의 인자 검사(--generate-cli-skeleton output)를 거친다
+shim=$(mktemp -d)
+trap 'docker rm -f "$NAME" >/dev/null 2>&1 || true; rm -rf "$shim"' EXIT
+real_aws=$(command -v aws)
+cat >"$shim/aws" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+state="$shim/origin.json"
+query=\$(printf '%s\n' "\$@" | grep -A1 -x -- --query | tail -1 || true)
+case "\${1:-} \${2:-}" in
+"cloudfront list-vpc-origins") [[ -f "\$state" ]] && echo vo_test || echo None ;;
+"cloudfront create-vpc-origin")
+  "$real_aws" "\$@" --generate-cli-skeleton output >/dev/null
+  [[ ! -f "\$state" ]] || { echo "VPC 오리진을 두 번 만들었다" >&2; exit 1; }
+  printf '%s' "\$4" >"\$state"
+  vpc=\$("$real_aws" ec2 describe-vpcs --filters Name=tag:Name,Values=signal-vpc --query 'Vpcs[0].VpcId' --output text)
+  "$real_aws" ec2 create-security-group --group-name CloudFront-VPCOrigins-Service-SG-test --vpc-id "\$vpc" --description test >/dev/null
+  echo vo_test ;;
+"cloudfront get-vpc-origin")
+  if [[ "\$query" == VpcOrigin.Status ]]; then echo Deployed; else jq -r .Arn "\$state"; fi ;;
+*) exec "$real_aws" "\$@" ;;
+esac
+EOF
+chmod +x "$shim/aws"
+aws ssm put-parameter --name /signal/llm/bedrock_api_key --type SecureString --value test >/dev/null
+PATH="$shim:$PATH" "$AWS_DIR/11-scoring-server.sh"
+PATH="$shim:$PATH" "$AWS_DIR/11-scoring-server.sh"
+sc=("Name=tag:Name,Values=signal-scoring")
+check 채점_EC2 "$(aws ec2 describe-instances --filters "${sc[@]}" --query 'Reservations[].Instances[].[InstanceType,MetadataOptions.HttpTokens]' --output text | tr '\t' ' ')" "t4g.medium required"
+service_sg=$(aws ec2 describe-security-groups --filters 'Name=group-name,Values=CloudFront-VPCOrigins-Service-SG-test' --query 'SecurityGroups[0].GroupId' --output text)
+check 채점_인바운드 "$(aws ec2 describe-security-groups --filters Name=group-name,Values=signal-scoring-sg --output json | jq -c '[.SecurityGroups[0].IpPermissions[] | [.FromPort, .ToPort, (.IpRanges + .Ipv6Ranges + .PrefixListIds | length), [.UserIdGroupPairs[].GroupId]]]')" "[[8000,8000,0,[\"$service_sg\"]]]"
+check 채점_배포수 "$(aws cloudfront list-distributions --query "length(DistributionList.Items[?Comment=='signal-scoring'])")" 1
+check 채점_HTTPS만 "$(aws cloudfront list-distributions --query 'DistributionList.Items[0].DefaultCacheBehavior.ViewerProtocolPolicy' --output text)" https-only
+check 채점_역할권한 "$(aws iam get-role-policy --role-name signal-scoring-ec2 --policy-name signal-scoring-ec2-access --query PolicyDocument --output json | jq -r '[.Statement[] | select(.Effect=="Deny") | .NotResource[] | split("parameter") | last] | join(" ")')" "/signal/llm/bedrock_api_key /signal/scoring/api_password"
 exit "$failed"
